@@ -24,6 +24,7 @@ type CRSSyncService struct {
 	openaiOAuthService *OpenAIOAuthService
 	geminiOAuthService *GeminiOAuthService
 	cfg                *config.Config
+	identityService    *IdentityService
 }
 
 func NewCRSSyncService(
@@ -42,6 +43,11 @@ func NewCRSSyncService(
 		geminiOAuthService: geminiOAuthService,
 		cfg:                cfg,
 	}
+}
+
+// SetIdentityService sets the identity service for auto-assigning client fingerprints on CRS sync.
+func (s *CRSSyncService) SetIdentityService(identityService *IdentityService) {
+	s.identityService = identityService
 }
 
 type SyncFromCRSInput struct {
@@ -357,6 +363,9 @@ func (s *CRSSyncService) SyncFromCRS(ctx context.Context, input SyncFromCRSInput
 				Status:      status,
 				Schedulable: src.Schedulable,
 			}
+			if s.identityService != nil {
+				s.identityService.AssignOAuthClientFingerprint(ctx, account)
+			}
 			if err := s.accountRepo.Create(ctx, account); err != nil {
 				item.Action = "failed"
 				item.Error = "create failed: " + err.Error()
@@ -389,6 +398,9 @@ func (s *CRSSyncService) SyncFromCRS(ctx context.Context, input SyncFromCRSInput
 		existing.Priority = priority
 		existing.Status = status
 		existing.Schedulable = src.Schedulable
+		if s.identityService != nil {
+			s.identityService.AssignOAuthClientFingerprint(ctx, existing)
+		}
 
 		if err := s.accountRepo.Update(ctx, existing); err != nil {
 			item.Action = "failed"
@@ -609,6 +621,9 @@ func (s *CRSSyncService) SyncFromCRS(ctx context.Context, input SyncFromCRSInput
 				Status:      status,
 				Schedulable: src.Schedulable,
 			}
+			if s.identityService != nil {
+				s.identityService.AssignOAuthClientFingerprint(ctx, account)
+			}
 			if err := s.accountRepo.Create(ctx, account); err != nil {
 				item.Action = "failed"
 				item.Error = "create failed: " + err.Error()
@@ -638,6 +653,9 @@ func (s *CRSSyncService) SyncFromCRS(ctx context.Context, input SyncFromCRSInput
 		existing.Priority = priority
 		existing.Status = status
 		existing.Schedulable = src.Schedulable
+		if s.identityService != nil {
+			s.identityService.AssignOAuthClientFingerprint(ctx, existing)
+		}
 
 		if err := s.accountRepo.Update(ctx, existing); err != nil {
 			item.Action = "failed"

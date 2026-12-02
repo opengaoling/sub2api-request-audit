@@ -567,6 +567,7 @@ type adminServiceImpl struct {
 	userSubRepo          UserSubscriptionRepository
 	privacyClientFactory PrivacyClientFactory
 	runtimeBlocker       AccountRuntimeBlocker
+	identityService      *IdentityService
 }
 
 type userGroupRateBatchReader interface {
@@ -614,6 +615,11 @@ func NewAdminService(
 		privacyClientFactory: privacyClientFactory,
 		runtimeBlocker:       runtimeBlocker,
 	}
+}
+
+// SetIdentityService sets the identity service for auto-assigning client fingerprints on account creation.
+func (s *adminServiceImpl) SetIdentityService(identityService *IdentityService) {
+	s.identityService = identityService
 }
 
 // User management implementations
@@ -2723,6 +2729,9 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 			return nil, errors.New("load_factor must be <= 10000")
 		}
 		account.LoadFactor = input.LoadFactor
+	}
+	if s.identityService != nil {
+		s.identityService.AssignOAuthClientFingerprint(ctx, account)
 	}
 	if err := s.accountRepo.Create(ctx, account); err != nil {
 		return nil, err

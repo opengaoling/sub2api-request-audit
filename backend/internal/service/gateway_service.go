@@ -7254,32 +7254,7 @@ func (s *GatewayService) applyAnthropicOAuthFingerprint(ctx context.Context, c *
 				logger.LegacyPrintf("service.gateway", "Warning: failed to capture Anthropic fingerprint for account %d: %v", account.ID, captureErr)
 			}
 		}
-		candidates, _, listErr := s.identityService.ListCapturedFingerprintCandidatesForAccount(ctx, string(PlatformAnthropic), account.ID)
-		newFingerprintID := ""
-		if listErr == nil && len(candidates) > 0 {
-			// 1. 优先使用当前请求采集到的且未被占用的指纹（已保证 >= 2.1.290）
-			if capturedID != "" {
-				for _, candidate := range candidates {
-					if candidate.ID == capturedID && !candidate.Used {
-						newFingerprintID = candidate.ID
-						break
-					}
-				}
-			}
-			// 2. 其次使用候选池中未被占用的指纹（已保证 >= 2.1.290）
-			if newFingerprintID == "" {
-				for _, candidate := range candidates {
-					if !candidate.Used {
-						newFingerprintID = candidate.ID
-						break
-					}
-				}
-			}
-			// 3. 若所有指纹均已被占用，为了保证账号指纹合规（>= 2.1.290），复用候选列表中的首个指纹
-			if newFingerprintID == "" && len(candidates) > 0 {
-				newFingerprintID = candidates[0].ID
-			}
-		}
+		newFingerprintID, resolved := s.identityService.ResolveOrAssignAnthropicOAuthFingerprint(ctx, account, capturedID)
 
 		if newFingerprintID != "" {
 			if updateErr := s.accountRepo.UpdateExtra(ctx, account.ID, map[string]any{AnthropicFingerprintExtraKey: newFingerprintID}); updateErr == nil {
@@ -7287,10 +7262,13 @@ func (s *GatewayService) applyAnthropicOAuthFingerprint(ctx context.Context, c *
 					account.Extra = make(map[string]any)
 				}
 				account.Extra[AnthropicFingerprintExtraKey] = newFingerprintID
+				captured = resolved
 			} else if refreshed, refreshErr := s.accountRepo.GetByID(ctx, account.ID); refreshErr == nil && refreshed != nil {
 				newFingerprintID = strings.TrimSpace(refreshed.GetExtraString(AnthropicFingerprintExtraKey))
+				captured, _ = s.identityService.GetCapturedFingerprint(ctx, string(PlatformAnthropic), newFingerprintID)
+			} else {
+				captured = resolved
 			}
-			captured, _ = s.identityService.GetCapturedFingerprint(ctx, string(PlatformAnthropic), newFingerprintID)
 		} else if fingerprintID != "" {
 			// 如果候选池暂无可用合规指纹，清除旧的不合规指纹ID，避免持续残留
 			_ = s.accountRepo.UpdateExtra(ctx, account.ID, map[string]any{AnthropicFingerprintExtraKey: ""})

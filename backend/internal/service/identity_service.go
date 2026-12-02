@@ -433,6 +433,176 @@ func (s *IdentityService) ApplyCapturedFingerprint(headers http.Header, fingerpr
 	}
 }
 
+// ResolveOrAssignAnthropicOAuthFingerprint 解析 Anthropic OAuth/SetupToken 账号当前绑定的客户端指纹；
+// 若未绑定或已失效（不存在或低于最低版本要求），则从候选池自动分配合规指纹
+// （优先 preferredID，其次未被占用的候选指纹，最后复用候选池首个）。
+// 返回最终选中的指纹 ID 和对应的 CapturedFingerprint；若暂无可用合规指纹则返回空字符串和 nil。
+func (s *IdentityService) ResolveOrAssignAnthropicOAuthFingerprint(
+	ctx context.Context,
+	account *Account,
+	preferredID string,
+) (string, *CapturedFingerprint) {
+	if s == nil || account == nil || account.Platform != PlatformAnthropic || !account.IsOAuth() {
+		return "", nil
+	}
+
+	fingerprintID := strings.TrimSpace(account.GetExtraString(AnthropicFingerprintExtraKey))
+	if fingerprintID != "" {
+		if captured, err := s.GetCapturedFingerprint(ctx, string(PlatformAnthropic), fingerprintID); err == nil && captured != nil {
+			return fingerprintID, captured
+		}
+	}
+
+	candidates, _, listErr := s.ListCapturedFingerprintCandidatesForAccount(ctx, string(PlatformAnthropic), account.ID)
+	if listErr != nil || len(candidates) == 0 {
+		return "", nil
+	}
+
+	newFingerprintID := selectFingerprintCandidate(candidates, preferredID, true)
+	captured, _ := s.GetCapturedFingerprint(ctx, string(PlatformAnthropic), newFingerprintID)
+	return newFingerprintID, captured
+}
+
+// AssignAnthropicOAuthFingerprint 为 Anthropic OAuth/SetupToken 账号就地分配合规客户端指纹并写入 account.Extra。
+// 若账号已绑定有效指纹则保持不变；若候选池暂无可用合规指纹则不做修改并返回空字符串。
+func (s *IdentityService) AssignAnthropicOAuthFingerprint(ctx context.Context, account *Account) string {
+	newFingerprintID, _ := s.ResolveOrAssignAnthropicOAuthFingerprint(ctx, account, "")
+	if newFingerprintID == "" {
+		return ""
+	}
+	if strings.TrimSpace(account.GetExtraString(AnthropicFingerprintExtraKey)) != newFingerprintID {
+		if account.Extra == nil {
+			account.Extra = make(map[string]any)
+		}
+		account.Extra[AnthropicFingerprintExtraKey] = newFingerprintID
+	}
+	return newFingerprintID
+}
+
+// ResolveOrAssignOpenAIOAuthFingerprint 解析 OpenAI OAuth 账号当前绑定的客户端指纹；
+// 若未绑定、已失效或已被其他 OpenAI OAuth 账号占用，则从候选池挑选尚未被占用的合规指纹（不复用已占用指纹）。
+// 返回最终选中的指纹 ID、CapturedFingerprint 以及是否成功查询了指纹仓储的错误。
+func (s *IdentityService) ResolveOrAssignOpenAIOAuthFingerprint(
+	ctx context.Context,
+	account *Account,
+	preferredID string,
+) (string, *CapturedFingerprint, error) {
+	if s == nil || account == nil || account.Platform != PlatformOpenAI || account.Type != AccountTypeOAuth {
+		return "", nil, nil
+	}
+
+	fingerprintID := strings.TrimSpace(account.GetExtraString(OpenAIFingerprintExtraKey))
+	if fingerprintID != "" {
+		if captured, err := s.GetCapturedFingerprint(ctx, string(PlatformOpenAI), fingerprintID); err == nil && captured != nil {
+			usedByOther, assignErr := s.isFingerprintUsedByOtherAccount(ctx, string(PlatformOpenAI), fingerprintID, account.ID)
+			if assignErr == nil && !usedByOther {
+				return fingerprintID, captured, nil
+			}
+		}
+	}
+
+	candidates, _, listErr := s.ListCapturedFingerprintCandidatesForAccount(ctx, string(PlatformOpenAI), account.ID)
+	if listErr != nil {
+		return "", nil, listErr
+	}
+	newFingerprintID := selectFingerprintCandidate(candidates, preferredID, false)
+	if newFingerprintID == "" {
+		return "", nil, nil
+	}
+	captured, _ := s.GetCapturedFingerprint(ctx, string(PlatformOpenAI), newFingerprintID)
+	return newFingerprintID, captured, nil
+}
+
+// AssignOpenAIOAuthFingerprint 为 OpenAI OAuth 账号就地分配未被占用的合规客户端指纹并写入 account.Extra。
+// 若账号已绑定有效且未冲突的指纹则保持不变；若原有指纹失效或与其他账号冲突且暂无可用未占用指纹，则移除该键避免触发唯一索引冲突。
+func (s *IdentityService) AssignOpenAIOAuthFingerprint(ctx context.Context, account *Account) string {
+	if s == nil || account == nil || account.Platform != PlatformOpenAI || account.Type != AccountTypeOAuth {
+		return ""
+	}
+	currentID := strings.TrimSpace(account.GetExtraString(OpenAIFingerprintExtraKey))
+	newFingerprintID, _, err := s.ResolveOrAssignOpenAIOAuthFingerprint(ctx, account, "")
+	if err != nil {
+		return ""
+	}
+	if newFingerprintID == "" {
+		if currentID != "" && account.Extra != nil {
+			delete(account.Extra, OpenAIFingerprintExtraKey)
+		}
+		return ""
+	}
+	if currentID != newFingerprintID {
+		if account.Extra == nil {
+			account.Extra = make(map[string]any)
+		}
+		account.Extra[OpenAIFingerprintExtraKey] = newFingerprintID
+	}
+	return newFingerprintID
+}
+
+// AssignOAuthClientFingerprint 在导入或创建账号时按平台自动分配对应的 OAuth 客户端指纹。
+func (s *IdentityService) AssignOAuthClientFingerprint(ctx context.Context, account *Account) string {
+	if s == nil || account == nil {
+		return ""
+	}
+	switch account.Platform {
+	case PlatformAnthropic:
+		return s.AssignAnthropicOAuthFingerprint(ctx, account)
+	case PlatformOpenAI:
+		return s.AssignOpenAIOAuthFingerprint(ctx, account)
+	default:
+		return ""
+	}
+}
+
+func selectFingerprintCandidate(candidates []FingerprintCandidate, preferredID string, allowReuseFallback bool) string {
+	if len(candidates) == 0 {
+		return ""
+	}
+	preferredID = strings.TrimSpace(preferredID)
+	if preferredID != "" {
+		for _, candidate := range candidates {
+			if candidate.ID == preferredID && !candidate.Used {
+				return candidate.ID
+			}
+		}
+	}
+	for _, candidate := range candidates {
+		if !candidate.Used {
+			return candidate.ID
+		}
+	}
+	if allowReuseFallback {
+		return candidates[0].ID
+	}
+	return ""
+}
+
+func (s *IdentityService) isFingerprintUsedByOtherAccount(ctx context.Context, platform, fingerprintID string, accountID int64) (bool, error) {
+	assignmentsRepo, ok := s.fingerprintRepo.(clientFingerprintAssignmentRepository)
+	if !ok {
+		return false, nil
+	}
+	var assignments []FingerprintAccountAssignment
+	var err error
+	switch platform {
+	case string(PlatformOpenAI):
+		assignments, err = assignmentsRepo.ListOpenAIFingerprintAssignments(ctx)
+	case string(PlatformAnthropic):
+		assignments, err = assignmentsRepo.ListAnthropicFingerprintAssignments(ctx)
+	default:
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, assignment := range assignments {
+		if assignment.FingerprintID == fingerprintID && (accountID <= 0 || assignment.AccountID != accountID) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (s *IdentityService) SelectGlobalFingerprint(ctx context.Context, id string) error {
 	id = strings.TrimSpace(id)
 	if id == "" {

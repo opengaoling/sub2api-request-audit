@@ -427,45 +427,33 @@ func (s *OpenAIGatewayService) applyOpenAIOAuthFingerprint(ctx context.Context, 
 	}
 
 	fingerprintID := strings.TrimSpace(account.GetExtraString(OpenAIFingerprintExtraKey))
+	var captured *CapturedFingerprint
+	if fingerprintID != "" {
+		captured, _ = s.identityService.GetCapturedFingerprint(ctx, string(PlatformOpenAI), fingerprintID)
+	}
 	if fingerprintID == "" && s.accountRepo != nil && c != nil && c.Request != nil {
 		capturedID, captureErr := s.identityService.CaptureClientFingerprintID(ctx, string(PlatformOpenAI), c.Request.Header)
 		if captureErr != nil {
 			logger.LegacyPrintf("service.openai_gateway", "Warning: failed to capture OpenAI fingerprint for account %d: %v", account.ID, captureErr)
 		}
-		candidates, _, listErr := s.identityService.ListCapturedFingerprintCandidatesForAccount(ctx, string(PlatformOpenAI), account.ID)
-		if listErr == nil {
-			for _, candidate := range candidates {
-				if candidate.ID == capturedID && !candidate.Used {
-					fingerprintID = candidate.ID
-					break
-				}
-			}
-			if fingerprintID == "" {
-				for _, candidate := range candidates {
-					if !candidate.Used {
-						fingerprintID = candidate.ID
-						break
-					}
-				}
-			}
-		}
-		if fingerprintID != "" {
-			if updateErr := s.accountRepo.UpdateExtra(ctx, account.ID, map[string]any{OpenAIFingerprintExtraKey: fingerprintID}); updateErr == nil {
+		newFingerprintID, resolved, _ := s.identityService.ResolveOrAssignOpenAIOAuthFingerprint(ctx, account, capturedID)
+		if newFingerprintID != "" {
+			if updateErr := s.accountRepo.UpdateExtra(ctx, account.ID, map[string]any{OpenAIFingerprintExtraKey: newFingerprintID}); updateErr == nil {
 				if account.Extra == nil {
 					account.Extra = make(map[string]any)
 				}
-				account.Extra[OpenAIFingerprintExtraKey] = fingerprintID
+				account.Extra[OpenAIFingerprintExtraKey] = newFingerprintID
+				captured = resolved
 			} else if refreshed, refreshErr := s.accountRepo.GetByID(ctx, account.ID); refreshErr == nil && refreshed != nil {
-				fingerprintID = strings.TrimSpace(refreshed.GetExtraString(OpenAIFingerprintExtraKey))
+				refreshedID := strings.TrimSpace(refreshed.GetExtraString(OpenAIFingerprintExtraKey))
+				if refreshedID != "" {
+					captured, _ = s.identityService.GetCapturedFingerprint(ctx, string(PlatformOpenAI), refreshedID)
+				}
 			}
 		}
 	}
 
-	if fingerprintID == "" {
-		return
-	}
-	captured, err := s.identityService.GetCapturedFingerprint(ctx, string(PlatformOpenAI), fingerprintID)
-	if err != nil || captured == nil {
+	if captured == nil {
 		return
 	}
 	s.identityService.ApplyCapturedFingerprint(headers, captured)
