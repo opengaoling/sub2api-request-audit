@@ -313,7 +313,7 @@ import type { Account } from '@/types'
 import type { BatchTestAccountEvent, TestAllModelsEvent } from '@/api/admin/accounts'
 
 const props = defineProps<{ show: boolean; accountIds: number[]; accounts: Account[] }>()
-const emit = defineEmits<{ (event: 'close'): void }>()
+const emit = defineEmits<{ (event: 'close'): void; (event: 'updated'): void }>()
 const { t } = useI18n()
 
 // ==================== Tab ====================
@@ -438,6 +438,7 @@ const startTest = async () => {
   } finally {
     running.value = false
     persistSnapshot()
+    if (completedCount.value > 0) emit('updated')
   }
 }
 
@@ -680,6 +681,7 @@ const startAllModelsBatch = async () => {
 
   allModelsRunning.value = false
   allModelsBatchAbortController = null
+  if (allModelsGlobalProgress.value.modelsDone > 0) emit('updated')
 }
 
 // ==================== Common helpers ====================

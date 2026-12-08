@@ -568,7 +568,7 @@ var ProviderSet = wire.NewSet(
 	NewAntigravityGatewayService,
 	ProvideRateLimitService,
 	NewAccountUsageService,
-	NewAccountTestService,
+	ProvideAccountTestService,
 	ProvideSettingService,
 	NewDataManagementService,
 	ProvideBackupService,
@@ -697,6 +697,32 @@ func ProvideAdminService(
 	if impl, ok := svc.(*adminServiceImpl); ok {
 		impl.SetIdentityService(identityService)
 	}
+	return svc
+}
+
+// ProvideAccountTestService wires AccountTestService with RateLimitService for syncing account error/rate-limit states.
+func ProvideAccountTestService(
+	accountRepo AccountRepository,
+	geminiTokenProvider *GeminiTokenProvider,
+	claudeTokenProvider *ClaudeTokenProvider,
+	antigravityGatewayService *AntigravityGatewayService,
+	httpUpstream HTTPUpstream,
+	cfg *config.Config,
+	tlsFPProfileService *TLSFingerprintProfileService,
+	identityService *IdentityService,
+	rateLimitService *RateLimitService,
+) *AccountTestService {
+	svc := NewAccountTestService(
+		accountRepo,
+		geminiTokenProvider,
+		claudeTokenProvider,
+		antigravityGatewayService,
+		httpUpstream,
+		cfg,
+		tlsFPProfileService,
+		identityService,
+	)
+	svc.SetRateLimitService(rateLimitService)
 	return svc
 }
 

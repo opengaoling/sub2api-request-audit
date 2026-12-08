@@ -1109,7 +1109,7 @@ func (s *AntigravityGatewayService) TestConnection(ctx context.Context, account 
 		settingService: s.settingService,
 		accountRepo:    s.accountRepo,
 		requestedModel: modelID,
-		handleError:    testConnectionHandleError,
+		handleError:    s.handleUpstreamError,
 	}
 
 	result, err := s.antigravityRetryLoop(p)
@@ -1133,24 +1133,12 @@ func (s *AntigravityGatewayService) TestConnection(ctx context.Context, account 
 	}
 
 	if result.resp.StatusCode >= 400 {
+		s.handleUpstreamError(ctx, prefix, account, result.resp.StatusCode, result.resp.Header, respBody, modelID, 0, "", false)
 		return nil, fmt.Errorf("API 返回 %d: %s", result.resp.StatusCode, string(respBody))
 	}
 
 	text := extractTextFromSSEResponse(respBody)
 	return &TestConnectionResult{Text: text, MappedModel: mappedModel}, nil
-}
-
-// testConnectionHandleError 是 TestConnection 使用的轻量 handleError 回调。
-// 仅记录日志，不做 ops 错误追踪或粘性会话清除。
-func testConnectionHandleError(
-	_ context.Context, prefix string, account *Account,
-	statusCode int, _ http.Header, body []byte,
-	requestedModel string, _ int64, _ string, _ bool,
-) *handleModelRateLimitResult {
-	logger.LegacyPrintf("service.antigravity_gateway",
-		"%s test_handle_error status=%d model=%s account=%d body=%s",
-		prefix, statusCode, requestedModel, account.ID, truncateForLog(body, 200))
-	return nil
 }
 
 // buildGeminiTestRequest 构建 Gemini 格式测试请求
@@ -2930,8 +2918,8 @@ func (s *AntigravityGatewayService) handleUpstreamError(
 	requestedModel string,
 	groupID int64, sessionHash string, isStickySession bool,
 ) *handleModelRateLimitResult {
-	// 遵守自定义错误码策略：未命中则跳过所有限流处理
-	if !account.ShouldHandleErrorCode(statusCode) {
+	// 遵守自定义错误码策略：未命中则跳过所有限流处理（401 始终处理）
+	if statusCode != http.StatusUnauthorized && !account.ShouldHandleErrorCode(statusCode) {
 		return nil
 	}
 	// 模型级限流处理（优先）

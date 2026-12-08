@@ -86,6 +86,7 @@ type AccountTestService struct {
 	cfg                       *config.Config
 	tlsFPProfileService       *TLSFingerprintProfileService
 	identityService           *IdentityService
+	rateLimitService          *RateLimitService
 }
 
 // NewAccountTestService creates a new AccountTestService
@@ -114,6 +115,11 @@ func NewAccountTestService(
 // SetIdentityService sets the identity service for fingerprint resolution
 func (s *AccountTestService) SetIdentityService(identityService *IdentityService) {
 	s.identityService = identityService
+}
+
+// SetRateLimitService sets the rate limit service for syncing account status on test errors.
+func (s *AccountTestService) SetRateLimitService(rateLimitService *RateLimitService) {
+	s.rateLimitService = rateLimitService
 }
 
 func (s *AccountTestService) validateUpstreamBaseURL(raw string) (string, error) {
@@ -237,9 +243,11 @@ func (s *AccountTestService) testClaudeAccountConnection(c *gin.Context, account
 	ctx := c.Request.Context()
 
 	// Determine the model to use
+	requestedModel := strings.TrimSpace(modelID)
 	testModelID := modelID
 	if testModelID == "" {
 		testModelID = claude.DefaultTestModel
+		requestedModel = testModelID
 	}
 
 	// 测试连接时应用通配符模型映射
@@ -350,12 +358,7 @@ func (s *AccountTestService) testClaudeAccountConnection(c *gin.Context, account
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
 		errMsg := fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body))
-
-		// 403 表示账号被上游封禁，标记为 error 状态
-		if resp.StatusCode == http.StatusForbidden {
-			_ = s.accountRepo.SetError(ctx, account.ID, errMsg)
-		}
-
+		s.handleTestUpstreamError(ctx, account, resp.StatusCode, resp.Header, body, requestedModel, errMsg)
 		return s.sendErrorAndEnd(c, errMsg)
 	}
 
@@ -422,9 +425,7 @@ func (s *AccountTestService) testClaudeVertexServiceAccountConnection(c *gin.Con
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
 		errMsg := fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body))
-		if resp.StatusCode == http.StatusForbidden {
-			_ = s.accountRepo.SetError(ctx, account.ID, errMsg)
-		}
+		s.handleTestUpstreamError(ctx, account, resp.StatusCode, resp.Header, body, testModelID, errMsg)
 		return s.sendErrorAndEnd(c, errMsg)
 	}
 
@@ -508,7 +509,9 @@ func (s *AccountTestService) testBedrockAccountConnection(c *gin.Context, ctx co
 	body, _ := io.ReadAll(resp.Body)
 
 	if resp.StatusCode != http.StatusOK {
-		return s.sendErrorAndEnd(c, fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body)))
+		errMsg := fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body))
+		s.handleTestUpstreamError(ctx, account, resp.StatusCode, resp.Header, body, testModelID, errMsg)
+		return s.sendErrorAndEnd(c, errMsg)
 	}
 
 	// Bedrock non-streaming response is standard Claude JSON, extract the text
@@ -681,15 +684,7 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		s.handleOpenAICodexPlanGatedTestFailure(ctx, account, testModelID, resp.StatusCode, body)
-		if resp.StatusCode == http.StatusTooManyRequests {
-			s.reconcileOpenAI429State(ctx, account, resp.Header, body)
-		}
-		// 401 Unauthorized: 标记账号为永久错误
-		if resp.StatusCode == http.StatusUnauthorized && s.accountRepo != nil {
-			errMsg := fmt.Sprintf("Authentication failed (401): %s", string(body))
-			_ = s.accountRepo.SetError(ctx, account.ID, errMsg)
-		}
+		s.handleOpenAITestErrorResponse(ctx, account, testModelID, resp.StatusCode, resp.Header, body, fmt.Sprintf("Authentication failed (401): %s", string(body)))
 		return s.sendErrorAndEnd(c, fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body)))
 	}
 
@@ -747,13 +742,7 @@ func (s *AccountTestService) testOpenAIChatCompletionsConnection(
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		if resp.StatusCode == http.StatusTooManyRequests {
-			s.reconcileOpenAI429State(ctx, account, resp.Header, body)
-		}
-		if resp.StatusCode == http.StatusUnauthorized && s.accountRepo != nil {
-			errMsg := fmt.Sprintf("Chat Completions authentication failed (401): %s", string(body))
-			_ = s.accountRepo.SetError(ctx, account.ID, errMsg)
-		}
+		s.handleOpenAITestErrorResponse(ctx, account, testModelID, resp.StatusCode, resp.Header, body, fmt.Sprintf("Chat Completions authentication failed (401): %s", string(body)))
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Chat Completions API (/v1/chat/completions) returned %d: %s", resp.StatusCode, string(body)))
 	}
 
@@ -869,17 +858,13 @@ func (s *AccountTestService) testOpenAICompactConnection(c *gin.Context, account
 			_ = s.accountRepo.UpdateExtra(ctx, account.ID, updates)
 			mergeAccountExtra(account, updates)
 		}
-		// 探测如返回 429,主动同步限流状态,避免后续短时间内继续选中。
-		if resp.StatusCode == http.StatusTooManyRequests {
-			s.reconcileOpenAI429State(ctx, account, resp.Header, body)
-		}
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		s.handleOpenAICodexPlanGatedTestFailure(ctx, account, testModelID, resp.StatusCode, body)
-		if resp.StatusCode == http.StatusUnauthorized && s.accountRepo != nil {
-			errMsg := fmt.Sprintf("Authentication failed (401): %s", string(body))
-			_ = s.accountRepo.SetError(ctx, account.ID, errMsg)
+		if resp.StatusCode != http.StatusNotFound {
+			s.handleOpenAITestErrorResponse(ctx, account, testModelID, resp.StatusCode, resp.Header, body, fmt.Sprintf("Authentication failed (401): %s", string(body)))
+		} else {
+			s.handleOpenAICodexPlanGatedTestFailure(ctx, account, testModelID, resp.StatusCode, body)
 		}
 		return s.sendErrorAndEnd(c, fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body)))
 	}
@@ -887,6 +872,91 @@ func (s *AccountTestService) testOpenAICompactConnection(c *gin.Context, account
 	s.sendEvent(c, TestEvent{Type: "content", Text: "Compact probe succeeded"})
 	s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 	return nil
+}
+
+func (s *AccountTestService) applyRateLimitUpstreamError(
+	ctx context.Context,
+	account *Account,
+	statusCode int,
+	headers http.Header,
+	body []byte,
+	requestedModel string,
+) bool {
+	if s == nil || s.rateLimitService == nil || account == nil {
+		return false
+	}
+	if strings.TrimSpace(requestedModel) != "" {
+		s.rateLimitService.HandleUpstreamError(ctx, account, statusCode, headers, body, requestedModel)
+	} else {
+		s.rateLimitService.HandleUpstreamError(ctx, account, statusCode, headers, body)
+	}
+	return true
+}
+
+func (s *AccountTestService) handleTestUpstreamError(
+	ctx context.Context,
+	account *Account,
+	statusCode int,
+	headers http.Header,
+	body []byte,
+	requestedModel string,
+	fallbackErrMsg string,
+) {
+	if s == nil || account == nil {
+		return
+	}
+	if s.applyRateLimitUpstreamError(ctx, account, statusCode, headers, body, requestedModel) {
+		return
+	}
+	if s.accountRepo == nil {
+		return
+	}
+	switch statusCode {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		_ = s.accountRepo.SetError(ctx, account.ID, fallbackErrMsg)
+	}
+}
+
+func (s *AccountTestService) handleOpenAITestErrorResponse(
+	ctx context.Context,
+	account *Account,
+	requestedModel string,
+	statusCode int,
+	headers http.Header,
+	body []byte,
+	unauthorizedFallbackMsg string,
+) {
+	if s == nil || account == nil {
+		return
+	}
+	if statusCode == http.StatusTooManyRequests {
+		s.reconcileOpenAI429State(ctx, account, headers, body)
+	}
+	if s.applyRateLimitUpstreamError(ctx, account, statusCode, headers, body, requestedModel) {
+		return
+	}
+	s.handleOpenAICodexPlanGatedTestFailure(ctx, account, requestedModel, statusCode, body)
+	if statusCode == http.StatusUnauthorized && s.accountRepo != nil {
+		_ = s.accountRepo.SetError(ctx, account.ID, unauthorizedFallbackMsg)
+	}
+}
+
+func (s *AccountTestService) handleOpenAIImageTestErrorResponse(
+	ctx context.Context,
+	account *Account,
+	requestedModel string,
+	statusCode int,
+	headers http.Header,
+	body []byte,
+	fallbackErrMsg string,
+) {
+	if s == nil || account == nil {
+		return
+	}
+	if s.rateLimitService != nil && s.rateLimitService.HandleOpenAIImageRateLimit(ctx, account, statusCode, headers, body) {
+		return
+	}
+	s.handleOpenAITestErrorResponse(ctx, account, requestedModel, statusCode, headers, body, fallbackErrMsg)
 }
 
 func (s *AccountTestService) handleOpenAICodexPlanGatedTestFailure(ctx context.Context, account *Account, requestedModel string, statusCode int, body []byte) {
@@ -1002,7 +1072,9 @@ func (s *AccountTestService) testGeminiAccountConnection(c *gin.Context, account
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return s.sendErrorAndEnd(c, fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body)))
+		errMsg := fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body))
+		s.handleTestUpstreamError(ctx, account, resp.StatusCode, resp.Header, body, testModelID, errMsg)
+		return s.sendErrorAndEnd(c, errMsg)
 	}
 
 	// Process SSE stream
@@ -1692,7 +1764,9 @@ func (s *AccountTestService) testOpenAIImageAPIKey(c *gin.Context, ctx context.C
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return s.sendErrorAndEnd(c, fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body)))
+		errMsg := fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body))
+		s.handleOpenAIImageTestErrorResponse(ctx, account, modelID, resp.StatusCode, resp.Header, body, errMsg)
+		return s.sendErrorAndEnd(c, errMsg)
 	}
 
 	// Parse {"data": [{"b64_json": "...", "revised_prompt": "..."}]}
@@ -1806,6 +1880,7 @@ func (s *AccountTestService) testOpenAIImageOAuth(c *gin.Context, ctx context.Co
 		if message == "" {
 			message = fmt.Sprintf("Responses API returned %d", resp.StatusCode)
 		}
+		s.handleOpenAIImageTestErrorResponse(ctx, account, modelID, resp.StatusCode, resp.Header, body, message)
 		return s.sendErrorAndEnd(c, message)
 	}
 
