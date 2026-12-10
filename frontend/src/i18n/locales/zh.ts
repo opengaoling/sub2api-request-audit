@@ -3329,6 +3329,7 @@ export default {
       noAccountsYet: '暂无账号',
       createFirstAccount: '添加 AI 平台账号以开始使用 API 网关。',
       tokenRefreshed: 'Token 刷新成功',
+      tokenRefreshFailed: 'Token 刷新失败',
       accountDeleted: '账号删除成功',
       rateLimitCleared: '速率限制已清除',
       setupToken: 'Setup Token',

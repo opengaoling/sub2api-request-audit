@@ -199,6 +199,7 @@ func (h *OpenAIOAuthHandler) RefreshAccountToken(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
+	updatedAccount = recoverAccountAfterTokenRefresh(c.Request.Context(), h.adminService, updatedAccount)
 
 	response.Success(c, dto.AccountFromService(updatedAccount))
 }

@@ -1373,6 +1373,8 @@ func (h *AccountHandler) refreshSingleAccount(ctx context.Context, account *serv
 		return nil, "", err
 	}
 
+	updatedAccount = recoverAccountAfterTokenRefresh(ctx, h.adminService, updatedAccount)
+
 	// 刷新成功后，清除 token 缓存，确保下次请求使用新 token
 	if h.tokenCacheInvalidator != nil {
 		if invalidateErr := h.tokenCacheInvalidator.InvalidateToken(ctx, updatedAccount); invalidateErr != nil {
@@ -1386,6 +1388,46 @@ func (h *AccountHandler) refreshSingleAccount(ctx context.Context, account *serv
 	h.adminService.EnsureAntigravityPrivacy(ctx, updatedAccount)
 
 	return updatedAccount, "", nil
+}
+
+// recoverAccountAfterTokenRefresh restores active status and schedulability for
+// accounts that were previously marked errored, expired, paused, or temporarily
+// unschedulable once a token refresh succeeds. Manually disabled accounts remain disabled.
+func recoverAccountAfterTokenRefresh(ctx context.Context, adminSvc service.AdminService, account *service.Account) *service.Account {
+	if account == nil || adminSvc == nil {
+		return account
+	}
+	if account.Status == service.StatusDisabled {
+		return account
+	}
+
+	updated := account
+	if !updated.Schedulable {
+		if schedAcc, schedErr := adminSvc.SetAccountSchedulable(ctx, updated.ID, true); schedErr != nil {
+			slog.Warn("refresh_account_token.restore_schedulable_failed",
+				"account_id", updated.ID,
+				"err", schedErr,
+			)
+		} else if schedAcc != nil {
+			updated = schedAcc
+		}
+	}
+
+	needsErrorClear := updated.Status != service.StatusActive ||
+		updated.ErrorMessage != "" ||
+		updated.TempUnschedulableUntil != nil
+	if needsErrorClear {
+		if clearedAcc, clearErr := adminSvc.ClearAccountError(ctx, updated.ID); clearErr != nil {
+			slog.Warn("refresh_account_token.clear_error_failed",
+				"account_id", updated.ID,
+				"err", clearErr,
+			)
+		} else if clearedAcc != nil {
+			updated = clearedAcc
+		}
+	}
+
+	return updated
 }
 
 // Refresh handles refreshing account credentials

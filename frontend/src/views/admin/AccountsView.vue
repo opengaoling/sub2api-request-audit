@@ -1262,9 +1262,9 @@ const handleBulkRefreshToken = async () => {
       clearSelection()
     }
     reload()
-  } catch (error) {
+  } catch (error: any) {
     console.error('Failed to bulk refresh token:', error)
-    appStore.showError(String(error))
+    appStore.showError(error?.message || t('admin.accounts.tokenRefreshFailed'))
   }
 }
 const updateSchedulableInList = (accountIds: number[], schedulable: boolean) => {
@@ -1587,11 +1587,24 @@ const closeSchedulePanel = () => { showSchedulePanel.value = false; scheduleAcc.
 const handleReAuth = (a: Account) => { reAuthAcc.value = a; showReAuth.value = true }
 const handleRefresh = async (a: Account) => {
   try {
-    const updated = await adminAPI.accounts.refreshCredentials(a.id)
-    patchAccountInList(updated)
+    const result = await adminAPI.accounts.refreshCredentials(a.id) as Account & {
+      warning?: string
+      message?: string
+    }
+    if (result && typeof result === 'object' && 'id' in result && result.id) {
+      patchAccountInList(result)
+    } else {
+      reload()
+    }
     enterAutoRefreshSilentWindow()
-  } catch (error) {
+    if (result?.warning) {
+      appStore.showWarning(result.message || t('admin.accounts.tokenRefreshed'))
+    } else {
+      appStore.showSuccess(t('admin.accounts.tokenRefreshed'))
+    }
+  } catch (error: any) {
     console.error('Failed to refresh credentials:', error)
+    appStore.showError(error?.message || t('admin.accounts.tokenRefreshFailed'))
   }
 }
 const handleRecoverState = async (a: Account) => {
