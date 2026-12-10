@@ -812,6 +812,69 @@ func TestImportCodexSessionsWithRefreshTokenKeepsExistingDedup(t *testing.T) {
 	}
 }
 
+func TestImportCodexSessionsNormalizesExplicitLegacyModelMapping(t *testing.T) {
+	existingToken := buildCodexAccessToken(t, "workspace-existing", "user-existing", time.Now().Add(time.Hour))
+	svc := newCodexImportMemoryAdminService([]service.Account{{
+		ID:       20,
+		Name:     "existing",
+		Platform: service.PlatformOpenAI,
+		Type:     service.AccountTypeOAuth,
+		Credentials: map[string]any{
+			"chatgpt_account_id": "workspace-existing",
+			"chatgpt_user_id":    "user-existing",
+			"access_token":       existingToken,
+			"model_mapping": map[string]any{
+				"gpt-4o":            "gpt-4o",
+				"claude-sonnet-4-6": "gpt-6.2-sol",
+			},
+		},
+	}})
+	handler := NewAccountHandler(svc, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	req := CodexSessionImportRequest{
+		SkipDefaultGroupBind: boolPtr(true),
+		CredentialExtras: map[string]any{
+			"model_mapping": map[string]any{
+				"gpt-5.4":           "gpt-5.4",
+				"claude-sonnet-4-6": "gpt-6.2-sol",
+			},
+		},
+	}
+	entries := []codexImportEntry{
+		{Index: 1, Value: buildCodexRefreshImportValue(t, "workspace-new", "user-new", "refresh-new")},
+		{Index: 2, Value: map[string]any{"access_token": existingToken}},
+	}
+
+	result, err := handler.importCodexSessions(context.Background(), req, entries)
+	if err != nil {
+		t.Fatalf("importCodexSessions error = %v", err)
+	}
+	if result.Created != 1 || result.Updated != 1 || result.Failed != 0 {
+		t.Fatalf("result = %+v, want 1 created and 1 updated", result)
+	}
+
+	createdMapping, ok := svc.createdAccounts[0].Credentials["model_mapping"].(map[string]any)
+	if !ok {
+		t.Fatalf("created model_mapping missing")
+	}
+	if _, exists := createdMapping["gpt-5.4"]; exists {
+		t.Fatalf("created model_mapping should strip gpt-5.4")
+	}
+	if createdMapping["gpt-6.2"] != "gpt-6.2-sol" || createdMapping["claude-sonnet-4-6"] != "gpt-6.2-sol" {
+		t.Fatalf("created model_mapping = %+v", createdMapping)
+	}
+
+	updatedMapping, ok := svc.updatedAccounts[0].input.Credentials["model_mapping"].(map[string]any)
+	if !ok {
+		t.Fatalf("updated model_mapping missing")
+	}
+	if _, exists := updatedMapping["gpt-5.4"]; exists {
+		t.Fatalf("updated model_mapping should strip gpt-5.4")
+	}
+	if updatedMapping["gpt-5.6"] != "gpt-5.6-sol" || updatedMapping["claude-sonnet-4-6"] != "gpt-6.2-sol" {
+		t.Fatalf("updated model_mapping = %+v", updatedMapping)
+	}
+}
+
 type codexImportMemoryAdminService struct {
 	*stubAdminService
 	nextID          int64

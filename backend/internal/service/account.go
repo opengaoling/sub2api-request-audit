@@ -714,6 +714,129 @@ func ensureAntigravityDefaultPassthroughs(mapping map[string]string, models []st
 	}
 }
 
+func cloneCredentialsMap(credentials map[string]any) map[string]any {
+	cloned := make(map[string]any, len(credentials)+1)
+	for k, v := range credentials {
+		cloned[k] = v
+	}
+	return cloned
+}
+
+func defaultOpenAIOAuthModelMappingAny() map[string]any {
+	mapping := make(map[string]any, len(domain.DefaultOpenAIOAuthModelMapping))
+	for k, v := range domain.DefaultOpenAIOAuthModelMapping {
+		mapping[k] = v
+	}
+	return mapping
+}
+
+// isLegacyPreGPT56OpenAIModel reports whether model is a pre-5.6 or deprecated OpenAI model
+// that should be stripped when normalizing legacy OpenAI OAuth whitelists on import.
+func isLegacyPreGPT56OpenAIModel(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	m = strings.TrimPrefix(m, "openai/")
+	if m == "" {
+		return false
+	}
+	switch m {
+	case "gpt-4", "gpt-4o", "gpt-5", "o1", "o3", "o4",
+		"codex-auto-review", "codex-mini-latest",
+		"chatgpt-image-latest", "gpt-image-1", "gpt-image-2",
+		"dall-e-2", "dall-e-3":
+		return true
+	}
+	for _, prefix := range []string{
+		"gpt-3.5",
+		"gpt-4-",
+		"gpt-4o-",
+		"gpt-4.1",
+		"gpt-5-",
+		"gpt-5.0",
+		"gpt-5.1",
+		"gpt-5.2",
+		"gpt-5.3",
+		"gpt-5.4",
+		"gpt-5.5",
+		"o1-",
+		"o3-",
+		"o4-",
+		"gpt-image-1-",
+		"gpt-image-1.5",
+		"gpt-image-2-",
+	} {
+		if strings.HasPrefix(m, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// NormalizeImportedOpenAIOAuthModelWhitelist normalizes model_mapping for imported OpenAI OAuth
+// accounts when passthrough mode is not enabled:
+//   - If fillWhenEmpty is true and model_mapping is missing/nil/empty, fills DefaultOpenAIOAuthModelMapping.
+//   - If an explicit model_mapping contains legacy pre-5.6 models, strips those legacy keys,
+//     ensures DefaultOpenAIOAuthModelMapping (5.6+), and preserves custom/non-legacy entries.
+func NormalizeImportedOpenAIOAuthModelWhitelist(credentials, extra map[string]any, fillWhenEmpty bool) map[string]any {
+	probe := &Account{
+		Platform: PlatformOpenAI,
+		Type:     AccountTypeOAuth,
+		Extra:    extra,
+	}
+	if probe.IsOpenAIPassthroughEnabled() {
+		return credentials
+	}
+
+	var rawMapping any
+	if credentials != nil {
+		rawMapping = credentials["model_mapping"]
+	}
+	existing := stringMappingFromRaw(rawMapping)
+	if len(existing) == 0 {
+		if !fillWhenEmpty {
+			return credentials
+		}
+		cloned := cloneCredentialsMap(credentials)
+		cloned["model_mapping"] = defaultOpenAIOAuthModelMappingAny()
+		return cloned
+	}
+
+	hasLegacy := false
+	for k := range existing {
+		if isLegacyPreGPT56OpenAIModel(k) {
+			hasLegacy = true
+			break
+		}
+	}
+	if !hasLegacy {
+		return credentials
+	}
+
+	merged := defaultOpenAIOAuthModelMappingAny()
+	for k, v := range existing {
+		if !isLegacyPreGPT56OpenAIModel(k) {
+			merged[k] = v
+		}
+	}
+	cloned := cloneCredentialsMap(credentials)
+	cloned["model_mapping"] = merged
+	return cloned
+}
+
+// assignDefaultOpenAIOAuthModelWhitelist populates the default GPT-5.6+ model whitelist
+// for newly created OpenAI OAuth accounts when no explicit model_mapping was supplied
+// and passthrough mode is not enabled.
+func assignDefaultOpenAIOAuthModelWhitelist(account *Account) {
+	if account == nil || !account.IsOpenAIOAuth() || account.IsOpenAIPassthroughEnabled() {
+		return
+	}
+	if raw, exists := account.Credentials["model_mapping"]; exists && raw != nil {
+		return
+	}
+	cloned := cloneCredentialsMap(account.Credentials)
+	cloned["model_mapping"] = defaultOpenAIOAuthModelMappingAny()
+	account.Credentials = cloned
+}
+
 func normalizeRequestedModelForLookup(platform, requestedModel string) string {
 	trimmed := strings.TrimSpace(requestedModel)
 	if trimmed == "" {

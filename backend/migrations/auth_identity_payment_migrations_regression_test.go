@@ -168,3 +168,20 @@ func TestMigration151AddsAccountAutoPauseExpiryPartialIndex(t *testing.T) {
 	require.Contains(t, sql, "auto_pause_on_expired = TRUE")
 	require.Contains(t, sql, "expires_at IS NOT NULL")
 }
+
+func TestMigration192UpdatesOpenAIOAuthWhitelistToGPT56Plus(t *testing.T) {
+	content, err := FS.ReadFile("192_update_openai_oauth_model_whitelist_gpt56_plus.sql")
+	require.NoError(t, err)
+
+	sql := string(content)
+	require.Contains(t, sql, "WHERE platform = 'openai'")
+	require.Contains(t, sql, "AND type = 'oauth'")
+	require.Contains(t, sql, `"gpt-6.2": "gpt-6.2-sol"`)
+	require.Contains(t, sql, `"gpt-6-cyber": "gpt-6-cyber"`)
+	require.Contains(t, sql, `"gpt-5.6": "gpt-5.6-sol"`)
+	require.Contains(t, sql, `"gpt-5.6-cyber": "gpt-5.6-cyber"`)
+	require.Contains(t, sql, `'gpt-5.5'`)
+	require.Contains(t, sql, `'gpt-5.4'`)
+	require.Contains(t, sql, `'gpt-4o'`)
+	require.Contains(t, sql, `'gpt-3.5-turbo'`)
+}

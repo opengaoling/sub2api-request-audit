@@ -264,8 +264,12 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 				effectiveExpiresAt = nil
 				autoPauseOnExpired = nil
 			}
-			mergedCredentials := mergeCodexImportCredentials(existing.Credentials, credentials, item)
 			mergedExtra := mergeCodexImportMap(existing.Extra, extra)
+			mergedCredentials := service.NormalizeImportedOpenAIOAuthModelWhitelist(
+				mergeCodexImportCredentials(existing.Credentials, credentials, item),
+				mergedExtra,
+				false,
+			)
 			updateInput := &service.UpdateAccountInput{
 				Credentials:        mergedCredentials,
 				Extra:              mergedExtra,
@@ -318,6 +322,7 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 			continue
 		}
 
+		credentials = service.NormalizeImportedOpenAIOAuthModelWhitelist(credentials, extra, false)
 		account, createErr := h.adminService.CreateAccount(ctx, &service.CreateAccountInput{
 			Name:                  accountName,
 			Notes:                 req.Notes,

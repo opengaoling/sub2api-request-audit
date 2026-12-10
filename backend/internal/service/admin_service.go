@@ -2733,6 +2733,7 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	if s.identityService != nil {
 		s.identityService.AssignOAuthClientFingerprint(ctx, account)
 	}
+	assignDefaultOpenAIOAuthModelWhitelist(account)
 	if err := s.accountRepo.Create(ctx, account); err != nil {
 		return nil, err
 	}

@@ -403,12 +403,18 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 
 		enrichCredentialsFromIDToken(&item)
 
+		credentials := item.Credentials
+		if strings.EqualFold(strings.TrimSpace(item.Platform), service.PlatformOpenAI) &&
+			strings.EqualFold(strings.TrimSpace(item.Type), service.AccountTypeOAuth) {
+			credentials = service.NormalizeImportedOpenAIOAuthModelWhitelist(item.Credentials, item.Extra, true)
+		}
+
 		accountInput := &service.CreateAccountInput{
 			Name:                 item.Name,
 			Notes:                item.Notes,
 			Platform:             item.Platform,
 			Type:                 item.Type,
-			Credentials:          item.Credentials,
+			Credentials:          credentials,
 			Extra:                item.Extra,
 			ProxyID:              proxyID,
 			Concurrency:          item.Concurrency,

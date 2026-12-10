@@ -609,6 +609,7 @@ func (s *CRSSyncService) SyncFromCRS(ctx context.Context, input SyncFromCRSInput
 				result.Items = append(result.Items, item)
 				continue
 			}
+			credentials = NormalizeImportedOpenAIOAuthModelWhitelist(credentials, extra, true)
 			account := &Account{
 				Name:        defaultName(src.Name, src.ID),
 				Platform:    PlatformOpenAI,
@@ -624,6 +625,7 @@ func (s *CRSSyncService) SyncFromCRS(ctx context.Context, input SyncFromCRSInput
 			if s.identityService != nil {
 				s.identityService.AssignOAuthClientFingerprint(ctx, account)
 			}
+			assignDefaultOpenAIOAuthModelWhitelist(account)
 			if err := s.accountRepo.Create(ctx, account); err != nil {
 				item.Action = "failed"
 				item.Error = "create failed: " + err.Error()
@@ -645,7 +647,11 @@ func (s *CRSSyncService) SyncFromCRS(ctx context.Context, input SyncFromCRSInput
 		existing.Name = defaultName(src.Name, src.ID)
 		existing.Platform = PlatformOpenAI
 		existing.Type = AccountTypeOAuth
-		existing.Credentials = mergeMap(existing.Credentials, credentials)
+		existing.Credentials = NormalizeImportedOpenAIOAuthModelWhitelist(
+			mergeMap(existing.Credentials, credentials),
+			existing.Extra,
+			false,
+		)
 		if proxyID != nil {
 			existing.ProxyID = proxyID
 		}

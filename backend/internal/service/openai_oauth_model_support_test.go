@@ -3,6 +3,7 @@
 package service
 
 import (
+	"context"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
@@ -76,7 +77,7 @@ func TestIsModelSupported_OpenAIOAuthExplicitMappingUnchanged(t *testing.T) {
 
 func TestIsModelSupported_OpenAIOAuthMigratedWhitelist(t *testing.T) {
 	account := newOpenAIOAuthAccountForModelTest()
-	// 验证包含迁移后的白名单时，新模型支持正常且别名映射正常
+	// 验证包含迁移后的 5.6+ 白名单时，新模型支持正常、别名映射正常，5.6 之前模型拒绝
 	mapping := make(map[string]any, len(domain.DefaultOpenAIOAuthModelMapping))
 	for k, v := range domain.DefaultOpenAIOAuthModelMapping {
 		mapping[k] = v
@@ -85,19 +86,122 @@ func TestIsModelSupported_OpenAIOAuthMigratedWhitelist(t *testing.T) {
 		"model_mapping": mapping,
 	}
 
-	require.True(t, account.IsModelSupported("gpt-6.2"))
-	require.True(t, account.IsModelSupported("gpt-6.2-sol"))
-	require.True(t, account.IsModelSupported("gpt-6.2-astra"))
-	require.True(t, account.IsModelSupported("gpt-6.1"))
-	require.True(t, account.IsModelSupported("gpt-6.1-sol"))
-	require.True(t, account.IsModelSupported("gpt-6.1-terra"))
-	require.True(t, account.IsModelSupported("gpt-6"))
-	require.True(t, account.IsModelSupported("gpt-5.6"))
-	require.True(t, account.IsModelSupported("gpt-5.6-sol"))
+	supported := []string{
+		"gpt-6.2",
+		"gpt-6.2-sol",
+		"gpt-6.2-astra",
+		"gpt-6.1",
+		"gpt-6.1-sol",
+		"gpt-6.1-terra",
+		"gpt-6",
+		"gpt-6-astra",
+		"gpt-6-sol",
+		"gpt-6-luna",
+		"gpt-6-cyber",
+		"gpt-5.6",
+		"gpt-5.6-sol",
+		"gpt-5.6-terra",
+		"gpt-5.6-luna",
+		"gpt-5.6-cyber",
+		"gpt-image-2.5-flare",
+		"gpt-image-2.5-sunburst",
+		"gpt-image-2.6-flare",
+		"gpt-image-2.6-sunburst",
+	}
+	for _, model := range supported {
+		require.True(t, account.IsModelSupported(model), "expected %q to be supported", model)
+	}
+
+	rejectedLegacy := []string{
+		"gpt-5.5",
+		"gpt-5.5-pro",
+		"gpt-5.4",
+		"gpt-5.4-mini",
+		"gpt-5.3-codex-spark",
+		"codex-auto-review",
+		"gpt-5.2",
+		"o1",
+		"o3",
+		"o4-mini",
+		"gpt-4.1",
+		"gpt-4o",
+		"gpt-4",
+		"gpt-3.5-turbo",
+		"gpt-image-1",
+		"gpt-image-1.5",
+		"gpt-image-2",
+	}
+	for _, model := range rejectedLegacy {
+		require.False(t, account.IsModelSupported(model), "expected legacy model %q to be rejected", model)
+	}
+
 	require.Equal(t, "gpt-6.2-sol", account.GetMappedModel("gpt-6.2"))
 	require.Equal(t, "gpt-6.1-sol", account.GetMappedModel("gpt-6.1"))
 	require.Equal(t, "gpt-6-astra", account.GetMappedModel("gpt-6"))
 	require.Equal(t, "gpt-5.6-sol", account.GetMappedModel("gpt-5.6"))
+}
+
+func TestCreateAccount_AutoAssignsOpenAIOAuthGPT56PlusWhitelist(t *testing.T) {
+	svc := &adminServiceImpl{
+		accountRepo: &anthropicImportAccountRepoStub{},
+		groupRepo:   &anthropicImportGroupRepoStub{},
+	}
+
+	// 1. 未显式传入 model_mapping 时自动填充 5.6+ 白名单
+	oauthAcc, err := svc.CreateAccount(context.Background(), &CreateAccountInput{
+		Name:                 "openai-oauth-default",
+		Platform:             PlatformOpenAI,
+		Type:                 AccountTypeOAuth,
+		Credentials:          map[string]any{"access_token": "tok-1"},
+		SkipDefaultGroupBind: true,
+	})
+	require.NoError(t, err)
+	require.True(t, oauthAcc.IsModelSupported("gpt-6.2-sol"))
+	require.True(t, oauthAcc.IsModelSupported("gpt-5.6-sol"))
+	require.True(t, oauthAcc.IsModelSupported("gpt-5.6-cyber"))
+	require.False(t, oauthAcc.IsModelSupported("gpt-5.5"))
+	require.False(t, oauthAcc.IsModelSupported("gpt-4o"))
+
+	// 2. 显式传入空 model_mapping 时尊重调用方选择（不自动覆盖）
+	unrestrictedAcc, err := svc.CreateAccount(context.Background(), &CreateAccountInput{
+		Name:     "openai-oauth-explicit-empty",
+		Platform: PlatformOpenAI,
+		Type:     AccountTypeOAuth,
+		Credentials: map[string]any{
+			"access_token":  "tok-2",
+			"model_mapping": map[string]any{},
+		},
+		SkipDefaultGroupBind: true,
+	})
+	require.NoError(t, err)
+	rawMapping, ok := unrestrictedAcc.Credentials["model_mapping"].(map[string]any)
+	require.True(t, ok)
+	require.Empty(t, rawMapping)
+
+	// 3. 透传模式不写入默认白名单
+	passthroughAcc, err := svc.CreateAccount(context.Background(), &CreateAccountInput{
+		Name:                 "openai-oauth-passthrough",
+		Platform:             PlatformOpenAI,
+		Type:                 AccountTypeOAuth,
+		Credentials:          map[string]any{"access_token": "tok-3"},
+		Extra:                map[string]any{"openai_passthrough": true},
+		SkipDefaultGroupBind: true,
+	})
+	require.NoError(t, err)
+	_, hasMapping := passthroughAcc.Credentials["model_mapping"]
+	require.False(t, hasMapping)
+
+	// 4. OpenAI API Key 账号不自动填充 OAuth 白名单
+	apiKeyAcc, err := svc.CreateAccount(context.Background(), &CreateAccountInput{
+		Name:                 "openai-apikey",
+		Platform:             PlatformOpenAI,
+		Type:                 AccountTypeAPIKey,
+		Credentials:          map[string]any{"api_key": "sk-1"},
+		SkipDefaultGroupBind: true,
+	})
+	require.NoError(t, err)
+	_, hasAPIKeyMapping := apiKeyAcc.Credentials["model_mapping"]
+	require.False(t, hasAPIKeyMapping)
 }
 
 func TestIsModelSupported_OpenAIOAuthPassthroughAllowsAll(t *testing.T) {
@@ -148,4 +252,57 @@ func TestIsOpenAIOAuthServableModel(t *testing.T) {
 	require.False(t, isOpenAIOAuthServableModel("DeepSeek-V4")) // 大小写不敏感
 	require.False(t, isOpenAIOAuthServableModel("qwen3-235b-thinking"))
 	require.True(t, isOpenAIOAuthServableModel("deepseekcoder")) // 无连字符 → 非黑名单前缀，保持允许
+}
+
+func TestNormalizeImportedOpenAIOAuthModelWhitelist(t *testing.T) {
+	// 1. 含旧版 5.6 以前模型的显式映射：剔除旧模型、补充 5.6+ 默认模型、保留自定义与 5.6+ 覆盖
+	legacyCreds := map[string]any{
+		"access_token": "tok-1",
+		"model_mapping": map[string]any{
+			"gpt-4o":            "gpt-4o",
+			"gpt-5.4":           "gpt-5.4",
+			"gpt-5.5-pro":       "gpt-5.5-pro",
+			"gpt-image-1.5":     "gpt-image-1.5",
+			"codex-auto-review": "codex-auto-review",
+			"gpt-5.6":           "gpt-5.6-terra",
+			"claude-sonnet-4-6": "gpt-6.2-sol",
+		},
+	}
+	normalized := NormalizeImportedOpenAIOAuthModelWhitelist(legacyCreds, nil, true)
+	mapping, ok := normalized["model_mapping"].(map[string]any)
+	require.True(t, ok)
+	require.NotContains(t, mapping, "gpt-4o")
+	require.NotContains(t, mapping, "gpt-5.4")
+	require.NotContains(t, mapping, "gpt-5.5-pro")
+	require.NotContains(t, mapping, "gpt-image-1.5")
+	require.NotContains(t, mapping, "codex-auto-review")
+	require.Equal(t, "gpt-6.2-sol", mapping["gpt-6.2"])
+	require.Equal(t, "gpt-5.6-terra", mapping["gpt-5.6"])
+	require.Equal(t, "gpt-6.2-sol", mapping["claude-sonnet-4-6"])
+
+	// 2. 仅包含 5.6+ 模型（无旧模型）：保留调用方限制子集
+	subsetCreds := map[string]any{
+		"access_token": "tok-2",
+		"model_mapping": map[string]any{
+			"gpt-6.2-sol": "gpt-6.2-sol",
+		},
+	}
+	subsetOut := NormalizeImportedOpenAIOAuthModelWhitelist(subsetCreds, nil, true)
+	subsetMap := subsetOut["model_mapping"].(map[string]any)
+	require.Len(t, subsetMap, 1)
+	require.Equal(t, "gpt-6.2-sol", subsetMap["gpt-6.2-sol"])
+
+	// 3. fillWhenEmpty 控制空映射行为
+	emptyCreds := map[string]any{"access_token": "tok-3", "model_mapping": map[string]any{}}
+	filledOut := NormalizeImportedOpenAIOAuthModelWhitelist(emptyCreds, nil, true)
+	filledMap := filledOut["model_mapping"].(map[string]any)
+	require.Equal(t, "gpt-6.2-sol", filledMap["gpt-6.2"])
+
+	preservedEmptyOut := NormalizeImportedOpenAIOAuthModelWhitelist(emptyCreds, nil, false)
+	preservedEmptyMap := preservedEmptyOut["model_mapping"].(map[string]any)
+	require.Empty(t, preservedEmptyMap)
+
+	// 4. 透传模式不改写
+	passthroughOut := NormalizeImportedOpenAIOAuthModelWhitelist(legacyCreds, map[string]any{"openai_passthrough": true}, true)
+	require.Equal(t, "gpt-4o", passthroughOut["model_mapping"].(map[string]any)["gpt-4o"])
 }

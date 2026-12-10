@@ -275,3 +275,45 @@ func TestImportDataReusesProxyAndSkipsDefaultGroup(t *testing.T) {
 	require.Len(t, adminSvc.createdAccounts, 1)
 	require.True(t, adminSvc.createdAccounts[0].SkipDefaultGroupBind)
 }
+
+func TestImportDataNormalizesOpenAIOAuthExplicitLegacyModelMapping(t *testing.T) {
+	router, adminSvc := setupAccountDataRouter()
+
+	dataPayload := map[string]any{
+		"data": map[string]any{
+			"type":    dataType,
+			"version": dataVersion,
+			"accounts": []map[string]any{
+				{
+					"name":     "legacy-oauth",
+					"platform": service.PlatformOpenAI,
+					"type":     service.AccountTypeOAuth,
+					"credentials": map[string]any{
+						"token": "x",
+						"model_mapping": map[string]any{
+							"gpt-4o":            "gpt-4o",
+							"gpt-5.4":           "gpt-5.4",
+							"claude-sonnet-4-6": "gpt-6.2-sol",
+						},
+					},
+				},
+			},
+		},
+	}
+
+	body, _ := json.Marshal(dataPayload)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/data", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	require.Len(t, adminSvc.createdAccounts, 1)
+	mapping, ok := adminSvc.createdAccounts[0].Credentials["model_mapping"].(map[string]any)
+	require.True(t, ok)
+	require.NotContains(t, mapping, "gpt-4o")
+	require.NotContains(t, mapping, "gpt-5.4")
+	require.Equal(t, "gpt-6.2-sol", mapping["gpt-6.2"])
+	require.Equal(t, "gpt-5.6-sol", mapping["gpt-5.6"])
+	require.Equal(t, "gpt-6.2-sol", mapping["claude-sonnet-4-6"])
+}
