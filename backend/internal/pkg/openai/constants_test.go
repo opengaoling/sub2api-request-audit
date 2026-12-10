@@ -8,8 +8,6 @@ import (
 
 func TestDefaultModelsIncludeBareGPT56Alias(t *testing.T) {
 	require.Contains(t, DefaultModelIDs(), "gpt-5.6")
-	require.Contains(t, DefaultModelIDs(), "gpt-5.6-cyber")
-	require.Contains(t, DefaultModelIDs(), "gpt-6-cyber")
 }
 
 func TestDefaultModelsIncludeGPT62AndGPT61(t *testing.T) {

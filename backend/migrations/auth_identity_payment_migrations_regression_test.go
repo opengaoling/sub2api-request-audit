@@ -185,3 +185,20 @@ func TestMigration192UpdatesOpenAIOAuthWhitelistToGPT56Plus(t *testing.T) {
 	require.Contains(t, sql, `'gpt-4o'`)
 	require.Contains(t, sql, `'gpt-3.5-turbo'`)
 }
+
+func TestMigration193CleansOpenAIOAuthWhitelistToOnlyGPT56Plus(t *testing.T) {
+	content, err := FS.ReadFile("193_clean_openai_oauth_model_whitelist_gpt56_plus.sql")
+	require.NoError(t, err)
+
+	sql := string(content)
+	require.Contains(t, sql, "WHERE platform = 'openai'")
+	require.Contains(t, sql, "AND type = 'oauth'")
+	require.Contains(t, sql, "WHERE kv.key <> kv.value")
+	require.Contains(t, sql, `"gpt-6.2": "gpt-6.2-sol"`)
+	require.Contains(t, sql, `"gpt-5.6": "gpt-5.6-sol"`)
+	require.Contains(t, sql, `"codex-auto-review": "codex-auto-review"`)
+	require.NotContains(t, sql, `"gpt-6-cyber": "gpt-6-cyber"`)
+	require.NotContains(t, sql, `"gpt-5.6-cyber": "gpt-5.6-cyber"`)
+	require.NotContains(t, sql, `"gpt-image-2.5-flare": "gpt-image-2.5-flare"`)
+	require.NotContains(t, sql, `"gpt-image-2.6-sunburst": "gpt-image-2.6-sunburst"`)
+}

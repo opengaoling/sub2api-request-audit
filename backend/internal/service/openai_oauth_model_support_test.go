@@ -97,28 +97,38 @@ func TestIsModelSupported_OpenAIOAuthMigratedWhitelist(t *testing.T) {
 		"gpt-6-astra",
 		"gpt-6-sol",
 		"gpt-6-luna",
-		"gpt-6-cyber",
 		"gpt-5.6",
 		"gpt-5.6-sol",
 		"gpt-5.6-terra",
 		"gpt-5.6-luna",
-		"gpt-5.6-cyber",
-		"gpt-image-2.5-flare",
-		"gpt-image-2.5-sunburst",
-		"gpt-image-2.6-flare",
-		"gpt-image-2.6-sunburst",
+		"codex-auto-review",
 	}
 	for _, model := range supported {
 		require.True(t, account.IsModelSupported(model), "expected %q to be supported", model)
 	}
 
 	rejectedLegacy := []string{
+		"gpt-6-cyber",
+		"gpt-5.6-cyber",
+		"gpt-daybreak-blue-latest",
+		"gpt-daybreak-red-latest",
+		"gpt-image-2.5-flare",
+		"gpt-image-2.5-sunburst",
+		"gpt-image-2.6-flare",
+		"gpt-image-2.6-sunburst",
+		"gpt-realtime-1.5",
+		"gpt-realtime-2",
+		"gpt-realtime-2.1",
+		"gpt-realtime-2.1-mini",
+		"gpt-realtime-translate",
+		"gpt-4o-realtime-preview",
+		"gpt-5.2-2025-12-11",
+		"gpt-5.2-pro-2025-12-11",
 		"gpt-5.5",
 		"gpt-5.5-pro",
 		"gpt-5.4",
 		"gpt-5.4-mini",
 		"gpt-5.3-codex-spark",
-		"codex-auto-review",
 		"gpt-5.2",
 		"o1",
 		"o3",
@@ -158,7 +168,9 @@ func TestCreateAccount_AutoAssignsOpenAIOAuthGPT56PlusWhitelist(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, oauthAcc.IsModelSupported("gpt-6.2-sol"))
 	require.True(t, oauthAcc.IsModelSupported("gpt-5.6-sol"))
-	require.True(t, oauthAcc.IsModelSupported("gpt-5.6-cyber"))
+	require.True(t, oauthAcc.IsModelSupported("codex-auto-review"))
+	require.False(t, oauthAcc.IsModelSupported("gpt-5.6-cyber"))
+	require.False(t, oauthAcc.IsModelSupported("gpt-image-2.6-flare"))
 	require.False(t, oauthAcc.IsModelSupported("gpt-5.5"))
 	require.False(t, oauthAcc.IsModelSupported("gpt-4o"))
 
@@ -259,23 +271,40 @@ func TestNormalizeImportedOpenAIOAuthModelWhitelist(t *testing.T) {
 	legacyCreds := map[string]any{
 		"access_token": "tok-1",
 		"model_mapping": map[string]any{
-			"gpt-4o":            "gpt-4o",
-			"gpt-5.4":           "gpt-5.4",
-			"gpt-5.5-pro":       "gpt-5.5-pro",
-			"gpt-image-1.5":     "gpt-image-1.5",
-			"codex-auto-review": "codex-auto-review",
-			"gpt-5.6":           "gpt-5.6-terra",
-			"claude-sonnet-4-6": "gpt-6.2-sol",
+			"gpt-4o":                   "gpt-4o",
+			"gpt-4o-realtime-preview":  "gpt-4o-realtime-preview",
+			"gpt-5.2-2025-12-11":       "gpt-5.2-2025-12-11",
+			"gpt-5.2-pro-2025-12-11":   "gpt-5.2-pro-2025-12-11",
+			"gpt-5.4":                  "gpt-5.4",
+			"gpt-5.5-pro":              "gpt-5.5-pro",
+			"gpt-5.6-cyber":            "gpt-5.6-cyber",
+			"gpt-6-cyber":              "gpt-6-cyber",
+			"gpt-daybreak-blue-latest": "gpt-daybreak-blue-latest",
+			"gpt-daybreak-red-latest":  "gpt-daybreak-red-latest",
+			"gpt-image-1.5":            "gpt-image-1.5",
+			"gpt-image-2.5-flare":      "gpt-image-2.5-flare",
+			"gpt-image-2.6-sunburst":   "gpt-image-2.6-sunburst",
+			"gpt-realtime-2.1":         "gpt-realtime-2.1",
+			"gpt-realtime-translate":   "gpt-realtime-translate",
+			"gpt-5.6":                  "gpt-5.6-terra",
+			"claude-sonnet-4-6":        "gpt-6.2-sol",
 		},
 	}
 	normalized := NormalizeImportedOpenAIOAuthModelWhitelist(legacyCreds, nil, true)
 	mapping, ok := normalized["model_mapping"].(map[string]any)
 	require.True(t, ok)
-	require.NotContains(t, mapping, "gpt-4o")
-	require.NotContains(t, mapping, "gpt-5.4")
-	require.NotContains(t, mapping, "gpt-5.5-pro")
-	require.NotContains(t, mapping, "gpt-image-1.5")
-	require.NotContains(t, mapping, "codex-auto-review")
+	for _, removed := range []string{
+		"gpt-4o", "gpt-4o-realtime-preview",
+		"gpt-5.2-2025-12-11", "gpt-5.2-pro-2025-12-11",
+		"gpt-5.4", "gpt-5.5-pro",
+		"gpt-5.6-cyber", "gpt-6-cyber",
+		"gpt-daybreak-blue-latest", "gpt-daybreak-red-latest",
+		"gpt-image-1.5", "gpt-image-2.5-flare", "gpt-image-2.6-sunburst",
+		"gpt-realtime-2.1", "gpt-realtime-translate",
+	} {
+		require.NotContains(t, mapping, removed)
+	}
+	require.Equal(t, "codex-auto-review", mapping["codex-auto-review"])
 	require.Equal(t, "gpt-6.2-sol", mapping["gpt-6.2"])
 	require.Equal(t, "gpt-5.6-terra", mapping["gpt-5.6"])
 	require.Equal(t, "gpt-6.2-sol", mapping["claude-sonnet-4-6"])

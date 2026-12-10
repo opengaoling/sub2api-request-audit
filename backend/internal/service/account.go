@@ -730,8 +730,9 @@ func defaultOpenAIOAuthModelMappingAny() map[string]any {
 	return mapping
 }
 
-// isLegacyPreGPT56OpenAIModel reports whether model is a pre-5.6 or deprecated OpenAI model
-// that should be stripped when normalizing legacy OpenAI OAuth whitelists on import.
+// isLegacyPreGPT56OpenAIModel reports whether model is a pre-5.6, deprecated, or non-general
+// OpenAI model (e.g. cyber, daybreak, image, realtime, audio, embedding, dated <5.6 snapshots)
+// that should be stripped when normalizing OpenAI OAuth whitelists on import.
 func isLegacyPreGPT56OpenAIModel(model string) bool {
 	m := strings.ToLower(strings.TrimSpace(model))
 	m = strings.TrimPrefix(m, "openai/")
@@ -740,9 +741,11 @@ func isLegacyPreGPT56OpenAIModel(model string) bool {
 	}
 	switch m {
 	case "gpt-4", "gpt-4o", "gpt-5", "o1", "o3", "o4",
-		"codex-auto-review", "codex-mini-latest",
+		"gpt-6-cyber", "gpt-5.6-cyber",
+		"gpt-6-rosalind", "gpt-rosalind-research",
+		"codex-mini-latest", "chat-latest",
 		"chatgpt-image-latest", "gpt-image-1", "gpt-image-2",
-		"dall-e-2", "dall-e-3":
+		"dall-e-2", "dall-e-3", "whisper-1", "tts-1", "tts-1-hd":
 		return true
 	}
 	for _, prefix := range []string{
@@ -757,12 +760,21 @@ func isLegacyPreGPT56OpenAIModel(model string) bool {
 		"gpt-5.3",
 		"gpt-5.4",
 		"gpt-5.5",
+		"gpt-5.6-cyber",
+		"gpt-6-cyber",
+		"gpt-daybreak-",
+		"gpt-image-",
+		"gpt-realtime",
+		"gpt-live",
+		"gpt-audio",
+		"gpt-transcribe",
+		"gpt-oss",
+		"omni-moderation",
+		"text-embedding-",
+		"sora-",
 		"o1-",
 		"o3-",
 		"o4-",
-		"gpt-image-1-",
-		"gpt-image-1.5",
-		"gpt-image-2-",
 	} {
 		if strings.HasPrefix(m, prefix) {
 			return true

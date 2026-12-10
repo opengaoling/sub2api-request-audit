@@ -148,7 +148,7 @@ var DefaultBedrockModelMapping = map[string]string{
 	"claude-haiku-4-5-20251001": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
 }
 
-// DefaultOpenAIOAuthModelMapping 是 OpenAI OAuth 账号的默认模型映射及白名单（5.6 及以后模型）
+// DefaultOpenAIOAuthModelMapping 是 OpenAI OAuth 账号的默认模型映射及白名单（仅 5.6 及以后通用/推理模型）
 // 参考 https://developers.openai.com/zh-Hans/api/docs/models
 // 与前端 useModelWhitelist.ts 中的 openAIOAuthModels 保持一致
 var DefaultOpenAIOAuthModelMapping = map[string]string{
@@ -167,18 +167,13 @@ var DefaultOpenAIOAuthModelMapping = map[string]string{
 	"gpt-6-astra": "gpt-6-astra",
 	"gpt-6-sol":   "gpt-6-sol",
 	"gpt-6-luna":  "gpt-6-luna",
-	"gpt-6-cyber": "gpt-6-cyber",
 
 	// GPT-5.6 系列
 	"gpt-5.6":       "gpt-5.6-sol",
 	"gpt-5.6-sol":   "gpt-5.6-sol",
 	"gpt-5.6-terra": "gpt-5.6-terra",
 	"gpt-5.6-luna":  "gpt-5.6-luna",
-	"gpt-5.6-cyber": "gpt-5.6-cyber",
 
-	// GPT Image 2.5 / 2.6 系列（5.6 之后的活跃图像模型）
-	"gpt-image-2.5-flare":    "gpt-image-2.5-flare",
-	"gpt-image-2.5-sunburst": "gpt-image-2.5-sunburst",
-	"gpt-image-2.6-flare":    "gpt-image-2.6-flare",
-	"gpt-image-2.6-sunburst": "gpt-image-2.6-sunburst",
+	// Codex Auto Review
+	"codex-auto-review": "codex-auto-review",
 }

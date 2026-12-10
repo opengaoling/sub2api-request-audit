@@ -51,45 +51,36 @@ describe('useModelWhitelist', () => {
     expect(getModelsByPlatform(' OpenAI ')).toContain('gpt-5.6-sol')
   })
 
-  it('openai oauth 账号模型白名单仅包含 5.6 及以后模型', () => {
+  it('openai oauth 账号模型白名单仅包含 5.6 及以后通用模型', () => {
     const models = getModelsByPlatform('openai', 'oauth')
 
-    expect(models).toContain('gpt-6.2')
-    expect(models).toContain('gpt-6.2-sol')
-    expect(models).toContain('gpt-6.2-astra')
-    expect(models).toContain('gpt-6.1')
-    expect(models).toContain('gpt-6.1-sol')
-    expect(models).toContain('gpt-6.1-terra')
-    expect(models).toContain('gpt-6')
-    expect(models).toContain('gpt-6-astra')
-    expect(models).toContain('gpt-6-sol')
-    expect(models).toContain('gpt-6-luna')
-    expect(models).toContain('gpt-6-cyber')
-    expect(models).toContain('gpt-5.6')
-    expect(models).toContain('gpt-5.6-sol')
-    expect(models).toContain('gpt-5.6-terra')
-    expect(models).toContain('gpt-5.6-luna')
-    expect(models).toContain('gpt-5.6-cyber')
-    expect(models).toContain('gpt-image-2.5-flare')
-    expect(models).toContain('gpt-image-2.5-sunburst')
-    expect(models).toContain('gpt-image-2.6-flare')
-    expect(models).toContain('gpt-image-2.6-sunburst')
+    expect(models).toEqual([
+      'gpt-6.2', 'gpt-6.2-sol', 'gpt-6.2-astra',
+      'gpt-6.1', 'gpt-6.1-sol', 'gpt-6.1-terra',
+      'gpt-6', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna',
+      'gpt-5.6', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna',
+      'codex-auto-review'
+    ])
 
+    expect(models).not.toContain('gpt-6-cyber')
+    expect(models).not.toContain('gpt-5.6-cyber')
+    expect(models).not.toContain('gpt-daybreak-blue-latest')
+    expect(models).not.toContain('gpt-daybreak-red-latest')
+    expect(models).not.toContain('gpt-image-2.5-flare')
+    expect(models).not.toContain('gpt-image-2.5-sunburst')
+    expect(models).not.toContain('gpt-image-2.6-flare')
+    expect(models).not.toContain('gpt-image-2.6-sunburst')
+    expect(models).not.toContain('gpt-realtime-1.5')
+    expect(models).not.toContain('gpt-realtime-2')
+    expect(models).not.toContain('gpt-realtime-2.1')
+    expect(models).not.toContain('gpt-realtime-2.1-mini')
+    expect(models).not.toContain('gpt-realtime-translate')
+    expect(models).not.toContain('gpt-4o-realtime-preview')
+    expect(models).not.toContain('gpt-5.2-2025-12-11')
+    expect(models).not.toContain('gpt-5.2-pro-2025-12-11')
     expect(models).not.toContain('gpt-5.5')
     expect(models).not.toContain('gpt-5.4')
-    expect(models).not.toContain('gpt-5.3-codex-spark')
-    expect(models).not.toContain('codex-auto-review')
-    expect(models).not.toContain('gpt-5.2')
-    expect(models).not.toContain('o1')
-    expect(models).not.toContain('o3')
-    expect(models).not.toContain('o4-mini')
-    expect(models).not.toContain('gpt-4.1')
     expect(models).not.toContain('gpt-4o')
-    expect(models).not.toContain('gpt-4')
-    expect(models).not.toContain('gpt-3.5-turbo')
-    expect(models).not.toContain('gpt-image-1')
-    expect(models).not.toContain('gpt-image-1.5')
-    expect(models).not.toContain('gpt-image-2')
   })
 
   it('openai 模型列表不再暴露已下线的 ChatGPT 登录 Codex 模型', () => {

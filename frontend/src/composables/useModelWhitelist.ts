@@ -49,19 +49,18 @@ const openaiModels = [
   'text-embedding-3-large', 'text-embedding-3-small', 'text-embedding-ada-002'
 ]
 
-// OpenAI OAuth (Codex / ChatGPT backend) 支持的模型（5.6 及以后模型，参考 developers.openai.com/zh-Hans/api/docs/models）
+// OpenAI OAuth (Codex / ChatGPT backend) 支持的模型（仅 5.6 及以后通用/推理模型，参考 developers.openai.com/zh-Hans/api/docs/models）
 export const openAIOAuthModels = [
   // GPT-6.2 系列
   'gpt-6.2', 'gpt-6.2-sol', 'gpt-6.2-astra',
   // GPT-6.1 系列
   'gpt-6.1', 'gpt-6.1-sol', 'gpt-6.1-terra',
   // GPT-6 系列
-  'gpt-6', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-6-cyber',
+  'gpt-6', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna',
   // GPT-5.6 系列
-  'gpt-5.6', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.6-cyber',
-  // GPT Image 2.5 / 2.6 系列（5.6 之后的活跃图像模型）
-  'gpt-image-2.5-flare', 'gpt-image-2.5-sunburst',
-  'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'
+  'gpt-5.6', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna',
+  // Codex Auto Review
+  'codex-auto-review'
 ]
 
 // Anthropic Claude
