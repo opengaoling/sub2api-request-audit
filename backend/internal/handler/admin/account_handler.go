@@ -1442,8 +1442,7 @@ func isUnauthorizedRefreshError(err error) bool {
 	if err == nil {
 		return false
 	}
-	var statusErr *infraerrors.StatusError
-	if errors.As(err, &statusErr) && statusErr.Code == http.StatusUnauthorized {
+	if infraerrors.IsUnauthorized(err) {
 		return true
 	}
 
