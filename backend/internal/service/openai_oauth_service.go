@@ -330,6 +330,10 @@ func (s *OpenAIOAuthService) RefreshAccountToken(ctx context.Context, account *A
 	if refreshToken == "" {
 		accessToken := account.GetCredential("access_token")
 		if accessToken != "" {
+			expiresAt := account.GetCredentialAsTime("expires_at")
+			if expiresAt != nil && !time.Now().Before(*expiresAt) {
+				return nil, infraerrors.New(http.StatusBadRequest, "OPENAI_OAUTH_NO_REFRESH_TOKEN", "openai access_token expired and refresh_token is missing")
+			}
 			tokenInfo := &OpenAITokenInfo{
 				AccessToken:           accessToken,
 				RefreshToken:          "",
@@ -342,7 +346,7 @@ func (s *OpenAIOAuthService) RefreshAccountToken(ctx context.Context, account *A
 				PlanType:              account.GetCredential("plan_type"),
 				SubscriptionExpiresAt: account.GetCredential("subscription_expires_at"),
 			}
-			if expiresAt := account.GetCredentialAsTime("expires_at"); expiresAt != nil {
+			if expiresAt != nil {
 				tokenInfo.ExpiresAt = expiresAt.Unix()
 				tokenInfo.ExpiresIn = int64(time.Until(*expiresAt).Seconds())
 			}

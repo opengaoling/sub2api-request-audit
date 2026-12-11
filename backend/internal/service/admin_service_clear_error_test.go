@@ -13,6 +13,9 @@ import (
 type accountRepoStubForClearAccountError struct {
 	mockAccountRepoForGemini
 	account                  *Account
+	setErrorCalls            int
+	lastSetErrorID           int64
+	lastSetErrorMsg          string
 	clearErrorCalls          int
 	clearRateLimitCalls      int
 	clearAntigravityCalls    int
@@ -22,6 +25,16 @@ type accountRepoStubForClearAccountError struct {
 
 func (r *accountRepoStubForClearAccountError) GetByID(ctx context.Context, id int64) (*Account, error) {
 	return r.account, nil
+}
+
+func (r *accountRepoStubForClearAccountError) SetError(ctx context.Context, id int64, errorMsg string) error {
+	r.setErrorCalls++
+	r.lastSetErrorID = id
+	r.lastSetErrorMsg = errorMsg
+	r.account.Status = StatusError
+	r.account.ErrorMessage = errorMsg
+	r.account.Schedulable = false
+	return nil
 }
 
 func (r *accountRepoStubForClearAccountError) ClearError(ctx context.Context, id int64) error {
@@ -85,4 +98,29 @@ func TestAdminService_ClearAccountError_AlsoClearsRecoverableRuntimeState(t *tes
 	require.Nil(t, updated.TempUnschedulableUntil)
 	require.Empty(t, updated.TempUnschedulableReason)
 	require.Equal(t, []int64{31}, blocker.clearedIDs)
+}
+
+func TestAdminService_SetAccountError_MarksErrorAndBlocksRuntimeScheduling(t *testing.T) {
+	repo := &accountRepoStubForClearAccountError{
+		account: &Account{
+			ID:          32,
+			Platform:    PlatformOpenAI,
+			Type:        AccountTypeOAuth,
+			Status:      StatusActive,
+			Schedulable: true,
+		},
+	}
+	blocker := &runtimeBlockRecorder{}
+	svc := &adminServiceImpl{accountRepo: repo, runtimeBlocker: blocker}
+
+	err := svc.SetAccountError(context.Background(), 32, "Token refresh failed: invalid_grant")
+	require.NoError(t, err)
+	require.Equal(t, 1, repo.setErrorCalls)
+	require.Equal(t, int64(32), repo.lastSetErrorID)
+	require.Equal(t, "Token refresh failed: invalid_grant", repo.lastSetErrorMsg)
+	require.Equal(t, StatusError, repo.account.Status)
+	require.False(t, repo.account.Schedulable)
+	require.Len(t, blocker.accounts, 1)
+	require.Equal(t, int64(32), blocker.accounts[0].ID)
+	require.Equal(t, []string{"account_error"}, blocker.reasons)
 }

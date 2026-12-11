@@ -178,6 +178,7 @@ func (h *OpenAIOAuthHandler) RefreshAccountToken(c *gin.Context) {
 	// Use OpenAI OAuth service to refresh token
 	tokenInfo, err := h.openaiOAuthService.RefreshAccountToken(c.Request.Context(), account)
 	if err != nil {
+		markAccountErrorAfterTokenRefresh(c.Request.Context(), h.adminService, nil, account, err)
 		response.ErrorFrom(c, err)
 		return
 	}

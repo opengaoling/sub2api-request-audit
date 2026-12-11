@@ -3134,7 +3134,15 @@ func (s *adminServiceImpl) ClearAccountError(ctx context.Context, id int64) (*Ac
 }
 
 func (s *adminServiceImpl) SetAccountError(ctx context.Context, id int64, errorMsg string) error {
-	return s.accountRepo.SetError(ctx, id, errorMsg)
+	if err := s.accountRepo.SetError(ctx, id, errorMsg); err != nil {
+		return err
+	}
+	if s.runtimeBlocker != nil {
+		if account, err := s.accountRepo.GetByID(ctx, id); err == nil && account != nil {
+			s.runtimeBlocker.BlockAccountScheduling(account, time.Time{}, "account_error")
+		}
+	}
+	return nil
 }
 
 func (s *adminServiceImpl) SetAccountSchedulable(ctx context.Context, id int64, schedulable bool) (*Account, error) {

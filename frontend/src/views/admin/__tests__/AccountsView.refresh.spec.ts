@@ -205,7 +205,7 @@ describe('admin AccountsView single account token refresh feedback', () => {
     expect(showWarning).toHaveBeenCalledWith('Token refreshed, project_id pending')
   })
 
-  it('shows error toast when single refresh fails', async () => {
+  it('shows error toast and reloads list when single refresh fails', async () => {
     refreshCredentials.mockRejectedValue({
       status: 400,
       message: 'invalid_grant'
@@ -213,11 +213,13 @@ describe('admin AccountsView single account token refresh feedback', () => {
 
     const wrapper = mountView()
     await flushPromises()
+    const initialListCalls = listAccounts.mock.calls.length
 
     await wrapper.get('[data-test="refresh-single"]').trigger('click')
     await flushPromises()
 
     expect(showError).toHaveBeenCalledWith('invalid_grant')
     expect(showSuccess).not.toHaveBeenCalled()
+    expect(listAccounts.mock.calls.length).toBeGreaterThan(initialListCalls)
   })
 })

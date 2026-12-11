@@ -1265,6 +1265,7 @@ const handleBulkRefreshToken = async () => {
   } catch (error: any) {
     console.error('Failed to bulk refresh token:', error)
     appStore.showError(error?.message || t('admin.accounts.tokenRefreshFailed'))
+    reload()
   }
 }
 const updateSchedulableInList = (accountIds: number[], schedulable: boolean) => {
@@ -1605,6 +1606,8 @@ const handleRefresh = async (a: Account) => {
   } catch (error: any) {
     console.error('Failed to refresh credentials:', error)
     appStore.showError(error?.message || t('admin.accounts.tokenRefreshFailed'))
+    reload()
+    enterAutoRefreshSilentWindow()
   }
 }
 const handleRecoverState = async (a: Account) => {

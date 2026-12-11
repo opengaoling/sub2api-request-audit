@@ -11,6 +11,7 @@ import (
 	"log"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -1280,6 +1281,7 @@ func (h *AccountHandler) refreshSingleAccount(ctx context.Context, account *serv
 		if err != nil {
 			// 刷新失败但 access_token 可能仍有效，尝试设置隐私
 			h.adminService.EnsureOpenAIPrivacy(ctx, account)
+			markAccountErrorAfterTokenRefresh(ctx, h.adminService, h.tokenCacheInvalidator, account, err)
 			return nil, "", err
 		}
 
@@ -1292,7 +1294,9 @@ func (h *AccountHandler) refreshSingleAccount(ctx context.Context, account *serv
 	} else if account.Platform == service.PlatformGemini {
 		tokenInfo, err := h.geminiOAuthService.RefreshAccountToken(ctx, account)
 		if err != nil {
-			return nil, "", fmt.Errorf("failed to refresh credentials: %w", err)
+			refreshErr := fmt.Errorf("failed to refresh credentials: %w", err)
+			markAccountErrorAfterTokenRefresh(ctx, h.adminService, h.tokenCacheInvalidator, account, refreshErr)
+			return nil, "", refreshErr
 		}
 
 		newCredentials = h.geminiOAuthService.BuildAccountCredentials(tokenInfo)
@@ -1304,6 +1308,7 @@ func (h *AccountHandler) refreshSingleAccount(ctx context.Context, account *serv
 	} else if account.Platform == service.PlatformAntigravity {
 		tokenInfo, err := h.antigravityOAuthService.RefreshAccountToken(ctx, account)
 		if err != nil {
+			markAccountErrorAfterTokenRefresh(ctx, h.adminService, h.tokenCacheInvalidator, account, err)
 			return nil, "", err
 		}
 
@@ -1344,6 +1349,7 @@ func (h *AccountHandler) refreshSingleAccount(ctx context.Context, account *serv
 		// Use Anthropic/Claude OAuth service to refresh token
 		tokenInfo, err := h.oauthService.RefreshAccountToken(ctx, account)
 		if err != nil {
+			markAccountErrorAfterTokenRefresh(ctx, h.adminService, h.tokenCacheInvalidator, account, err)
 			return nil, "", err
 		}
 
@@ -1428,6 +1434,87 @@ func recoverAccountAfterTokenRefresh(ctx context.Context, adminSvc service.Admin
 	}
 
 	return updated
+}
+
+var refreshUnauthorizedStatusPattern = regexp.MustCompile(`(?i)(?:^|[\s(:])(?:status(?:\s+code)?[\s:=]+|http[\s/]+)401\b`)
+
+func isUnauthorizedRefreshError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var statusErr *infraerrors.StatusError
+	if errors.As(err, &statusErr) && statusErr.Code == http.StatusUnauthorized {
+		return true
+	}
+
+	header := err.Error()
+	if idx := strings.Index(strings.ToLower(header), ", body:"); idx >= 0 {
+		header = header[:idx]
+	} else if idx := strings.Index(header, " (HTTP "); idx >= 0 {
+		if closeIdx := strings.Index(header[idx:], ")"); closeIdx >= 0 {
+			header = header[:idx+closeIdx+1]
+		}
+	}
+	return refreshUnauthorizedStatusPattern.MatchString(header)
+}
+
+// markAccountErrorAfterTokenRefresh marks an account as error and disables
+// scheduling immediately when a manual single or batch token refresh fails with 401.
+// Non-401 errors (network/proxy/rate-limit/5xx/etc.) leave account status untouched.
+// Manually disabled accounts remain disabled (while ensuring schedulable is false).
+func markAccountErrorAfterTokenRefresh(
+	ctx context.Context,
+	adminSvc service.AdminService,
+	tokenCacheInvalidator service.TokenCacheInvalidator,
+	account *service.Account,
+	refreshErr error,
+) {
+	if account == nil || adminSvc == nil || refreshErr == nil {
+		return
+	}
+	if !isUnauthorizedRefreshError(refreshErr) {
+		return
+	}
+	if errors.Is(refreshErr, context.Canceled) || (ctx != nil && errors.Is(ctx.Err(), context.Canceled)) {
+		return
+	}
+
+	baseCtx := context.Background()
+	if ctx != nil {
+		baseCtx = context.WithoutCancel(ctx)
+	}
+	persistCtx, cancel := context.WithTimeout(baseCtx, 10*time.Second)
+	defer cancel()
+
+	if account.Status == service.StatusDisabled {
+		if account.Schedulable {
+			if _, schedErr := adminSvc.SetAccountSchedulable(persistCtx, account.ID, false); schedErr != nil {
+				slog.Warn("refresh_account_token.disable_schedulable_failed",
+					"account_id", account.ID,
+					"err", schedErr,
+				)
+			}
+		}
+		return
+	}
+
+	errorMsg := fmt.Sprintf("Token refresh failed: %v", refreshErr)
+	if setErr := adminSvc.SetAccountError(persistCtx, account.ID, errorMsg); setErr != nil {
+		slog.Warn("refresh_account_token.set_error_failed",
+			"account_id", account.ID,
+			"err", setErr,
+		)
+		return
+	}
+
+	if tokenCacheInvalidator != nil && account.IsOAuth() {
+		if invalidateErr := tokenCacheInvalidator.InvalidateToken(persistCtx, account); invalidateErr != nil {
+			slog.Warn("refresh_account_token.invalidate_token_on_error_failed",
+				"account_id", account.ID,
+				"err", invalidateErr,
+			)
+		}
+	}
 }
 
 // Refresh handles refreshing account credentials
