@@ -87,19 +87,14 @@ func TestIsModelSupported_OpenAIOAuthMigratedWhitelist(t *testing.T) {
 	}
 
 	supported := []string{
-		"gpt-6.3",
 		"gpt-6.3-astra",
-		"gpt-6.2",
 		"gpt-6.2-sol",
 		"gpt-6.2-astra",
-		"gpt-6.1",
 		"gpt-6.1-sol",
 		"gpt-6.1-terra",
-		"gpt-6",
 		"gpt-6-astra",
 		"gpt-6-sol",
 		"gpt-6-luna",
-		"gpt-5.6",
 		"gpt-5.6-sol",
 		"gpt-5.6-terra",
 		"gpt-5.6-luna",
@@ -110,6 +105,11 @@ func TestIsModelSupported_OpenAIOAuthMigratedWhitelist(t *testing.T) {
 	}
 
 	rejectedLegacy := []string{
+		"gpt-6.3",
+		"gpt-6.2",
+		"gpt-6.1",
+		"gpt-6",
+		"gpt-5.6",
 		"gpt-6-cyber",
 		"gpt-5.6-cyber",
 		"gpt-daybreak-blue-latest",
@@ -147,11 +147,11 @@ func TestIsModelSupported_OpenAIOAuthMigratedWhitelist(t *testing.T) {
 		require.False(t, account.IsModelSupported(model), "expected legacy model %q to be rejected", model)
 	}
 
-	require.Equal(t, "gpt-6.3-astra", account.GetMappedModel("gpt-6.3"))
-	require.Equal(t, "gpt-6.2-sol", account.GetMappedModel("gpt-6.2"))
-	require.Equal(t, "gpt-6.1-sol", account.GetMappedModel("gpt-6.1"))
-	require.Equal(t, "gpt-6-astra", account.GetMappedModel("gpt-6"))
-	require.Equal(t, "gpt-5.6-sol", account.GetMappedModel("gpt-5.6"))
+	require.Equal(t, "gpt-6.3-astra", account.GetMappedModel("gpt-6.3-astra"))
+	require.Equal(t, "gpt-6.2-sol", account.GetMappedModel("gpt-6.2-sol"))
+	require.Equal(t, "gpt-6.1-sol", account.GetMappedModel("gpt-6.1-sol"))
+	require.Equal(t, "gpt-6-astra", account.GetMappedModel("gpt-6-astra"))
+	require.Equal(t, "gpt-5.6-sol", account.GetMappedModel("gpt-5.6-sol"))
 }
 
 func TestCreateAccount_AutoAssignsOpenAIOAuthGPT56PlusWhitelist(t *testing.T) {
@@ -309,9 +309,12 @@ func TestNormalizeImportedOpenAIOAuthModelWhitelist(t *testing.T) {
 		require.NotContains(t, mapping, removed)
 	}
 	require.Equal(t, "codex-auto-review", mapping["codex-auto-review"])
-	require.Equal(t, "gpt-6.2-sol", mapping["gpt-6.2"])
+	require.Equal(t, "gpt-6.3-astra", mapping["gpt-6.3-astra"])
+	require.Equal(t, "gpt-6.2-sol", mapping["gpt-6.2-sol"])
 	require.Equal(t, "gpt-5.6-terra", mapping["gpt-5.6"])
 	require.Equal(t, "gpt-6.2-sol", mapping["claude-sonnet-4-6"])
+	require.NotContains(t, mapping, "gpt-6.2")
+	require.NotContains(t, mapping, "gpt-6")
 
 	// 2. 仅包含 5.6+ 模型（无旧模型）：保留调用方限制子集
 	subsetCreds := map[string]any{
@@ -329,7 +332,8 @@ func TestNormalizeImportedOpenAIOAuthModelWhitelist(t *testing.T) {
 	emptyCreds := map[string]any{"access_token": "tok-3", "model_mapping": map[string]any{}}
 	filledOut := NormalizeImportedOpenAIOAuthModelWhitelist(emptyCreds, nil, true)
 	filledMap := filledOut["model_mapping"].(map[string]any)
-	require.Equal(t, "gpt-6.2-sol", filledMap["gpt-6.2"])
+	require.Equal(t, "gpt-6.2-sol", filledMap["gpt-6.2-sol"])
+	require.NotContains(t, filledMap, "gpt-6.2")
 
 	preservedEmptyOut := NormalizeImportedOpenAIOAuthModelWhitelist(emptyCreds, nil, false)
 	preservedEmptyMap := preservedEmptyOut["model_mapping"].(map[string]any)

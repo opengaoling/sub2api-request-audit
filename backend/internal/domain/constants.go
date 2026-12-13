@@ -153,27 +153,22 @@ var DefaultBedrockModelMapping = map[string]string{
 // 与前端 useModelWhitelist.ts 中的 openAIOAuthModels 保持一致
 var DefaultOpenAIOAuthModelMapping = map[string]string{
 	// GPT-6.3 系列
-	"gpt-6.3":       "gpt-6.3-astra",
 	"gpt-6.3-astra": "gpt-6.3-astra",
 
 	// GPT-6.2 系列
-	"gpt-6.2":       "gpt-6.2-sol",
 	"gpt-6.2-sol":   "gpt-6.2-sol",
 	"gpt-6.2-astra": "gpt-6.2-astra",
 
 	// GPT-6.1 系列
-	"gpt-6.1":       "gpt-6.1-sol",
 	"gpt-6.1-sol":   "gpt-6.1-sol",
 	"gpt-6.1-terra": "gpt-6.1-terra",
 
 	// GPT-6 系列
-	"gpt-6":       "gpt-6-astra",
 	"gpt-6-astra": "gpt-6-astra",
 	"gpt-6-sol":   "gpt-6-sol",
 	"gpt-6-luna":  "gpt-6-luna",
 
 	// GPT-5.6 系列
-	"gpt-5.6":       "gpt-5.6-sol",
 	"gpt-5.6-sol":   "gpt-5.6-sol",
 	"gpt-5.6-terra": "gpt-5.6-terra",
 	"gpt-5.6-luna":  "gpt-5.6-luna",

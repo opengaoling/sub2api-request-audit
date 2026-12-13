@@ -445,7 +445,7 @@ func extractUpstreamModelIDs(body []byte) ([]string, error) {
 		for _, entry := range arrayResponse {
 			models = append(models, upstreamModelEntryID(entry))
 		}
-		return dedupeAndSortModelIDs(expandUpstreamModelAliases(models)), nil
+		return dedupeAndSortModelIDs(models), nil
 	}
 
 	models := make([]string, 0, len(response.Data)+len(response.Models))
@@ -465,45 +465,7 @@ func extractUpstreamModelIDs(body []byte) ([]string, error) {
 		}
 	}
 
-	return dedupeAndSortModelIDs(expandUpstreamModelAliases(models)), nil
-}
-
-func expandUpstreamModelAliases(models []string) []string {
-	hasGPT63Astra := false
-	hasGPT62Sol := false
-	hasGPT61Sol := false
-	hasGPT6Astra := false
-	hasGPT56Sol := false
-	for _, m := range models {
-		switch m {
-		case "gpt-6.3-astra":
-			hasGPT63Astra = true
-		case "gpt-6.2-sol":
-			hasGPT62Sol = true
-		case "gpt-6.1-sol":
-			hasGPT61Sol = true
-		case "gpt-6-astra":
-			hasGPT6Astra = true
-		case "gpt-5.6-sol":
-			hasGPT56Sol = true
-		}
-	}
-	if hasGPT63Astra {
-		models = append(models, "gpt-6.3")
-	}
-	if hasGPT62Sol {
-		models = append(models, "gpt-6.2")
-	}
-	if hasGPT61Sol {
-		models = append(models, "gpt-6.1")
-	}
-	if hasGPT6Astra {
-		models = append(models, "gpt-6")
-	}
-	if hasGPT56Sol {
-		models = append(models, "gpt-5.6")
-	}
-	return models
+	return dedupeAndSortModelIDs(models), nil
 }
 
 func upstreamModelEntryID(entry upstreamModelEntry) string {

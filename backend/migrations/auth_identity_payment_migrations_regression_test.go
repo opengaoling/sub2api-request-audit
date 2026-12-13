@@ -217,3 +217,31 @@ func TestMigration194AddsGPT63AstraToOpenAIOAuthWhitelist(t *testing.T) {
 	require.Contains(t, sql, `"gpt-5.6": "gpt-5.6-sol"`)
 	require.Contains(t, sql, `"codex-auto-review": "codex-auto-review"`)
 }
+
+func TestMigration195UsesSuffixedOpenAIOAuthModelIDs(t *testing.T) {
+	content, err := FS.ReadFile("195_use_suffixed_openai_oauth_model_ids.sql")
+	require.NoError(t, err)
+
+	sql := string(content)
+	require.Contains(t, sql, "WHERE platform = 'openai'")
+	require.Contains(t, sql, "AND type = 'oauth'")
+	require.Contains(t, sql, "WHERE kv.key <> kv.value")
+	require.Contains(t, sql, `"gpt-6.3-astra": "gpt-6.3-astra"`)
+	require.Contains(t, sql, `"gpt-6.2-sol": "gpt-6.2-sol"`)
+	require.Contains(t, sql, `"gpt-6.2-astra": "gpt-6.2-astra"`)
+	require.Contains(t, sql, `"gpt-6.1-sol": "gpt-6.1-sol"`)
+	require.Contains(t, sql, `"gpt-6.1-terra": "gpt-6.1-terra"`)
+	require.Contains(t, sql, `"gpt-6-astra": "gpt-6-astra"`)
+	require.Contains(t, sql, `"gpt-6-sol": "gpt-6-sol"`)
+	require.Contains(t, sql, `"gpt-6-luna": "gpt-6-luna"`)
+	require.Contains(t, sql, `"gpt-5.6-sol": "gpt-5.6-sol"`)
+	require.Contains(t, sql, `"gpt-5.6-terra": "gpt-5.6-terra"`)
+	require.Contains(t, sql, `"gpt-5.6-luna": "gpt-5.6-luna"`)
+	require.Contains(t, sql, `"codex-auto-review": "codex-auto-review"`)
+	require.NotContains(t, sql, `"gpt-6.3":`)
+	require.NotContains(t, sql, `"gpt-6.2":`)
+	require.NotContains(t, sql, `"gpt-6.1":`)
+	require.NotContains(t, sql, `"gpt-6":`)
+	require.NotContains(t, sql, `"gpt-5.6":`)
+	require.Contains(t, sql, `'gpt-6.3', 'gpt-6.2', 'gpt-6.1', 'gpt-6', 'gpt-5.6'`)
+}

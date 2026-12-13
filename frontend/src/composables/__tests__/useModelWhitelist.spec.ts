@@ -14,19 +14,20 @@ describe('useModelWhitelist', () => {
     expect(models).toContain('gpt-5.4-mini')
     expect(models).toContain('gpt-5.4-2026-03-05')
     expect(models).toContain('codex-auto-review')
-    expect(models).toContain('gpt-5.6')
-    expect(models).toContain('gpt-6')
+    expect(models).toContain('gpt-5.6-sol')
     expect(models).toContain('gpt-6-astra')
-    expect(models).toContain('gpt-6.3')
     expect(models).toContain('gpt-6.3-astra')
-    expect(models).toContain('gpt-6.2')
     expect(models).toContain('gpt-6.2-sol')
     expect(models).toContain('gpt-6.2-astra')
-    expect(models).toContain('gpt-6.1')
     expect(models).toContain('gpt-6.1-sol')
     expect(models).toContain('gpt-6.1-terra')
     expect(models).toContain('gpt-6-sol')
     expect(models).toContain('gpt-6-luna')
+    expect(models).not.toContain('gpt-6.3')
+    expect(models).not.toContain('gpt-6.2')
+    expect(models).not.toContain('gpt-6.1')
+    expect(models).not.toContain('gpt-6')
+    expect(models).not.toContain('gpt-5.6')
     expect(models).toContain('o1')
     expect(models).toContain('o3')
     expect(models).toContain('o4-mini')
@@ -36,19 +37,22 @@ describe('useModelWhitelist', () => {
     expect(models).toContain('gpt-image-2.6-sunburst')
   })
 
-  it('openai 预设映射包含 GPT-6 别名和 Astra', () => {
-    expect(getPresetMappingsByPlatform('openai')).toEqual(expect.arrayContaining([
-      expect.objectContaining({ label: 'GPT-6.3', from: 'gpt-6.3', to: 'gpt-6.3-astra' }),
+  it('openai 预设映射仅保留带后缀的具体模型', () => {
+    const presets = getPresetMappingsByPlatform('openai')
+    expect(presets).toEqual(expect.arrayContaining([
       expect.objectContaining({ label: 'GPT-6.3 Astra', from: 'gpt-6.3-astra', to: 'gpt-6.3-astra' }),
-      expect.objectContaining({ label: 'GPT-6.2', from: 'gpt-6.2', to: 'gpt-6.2-sol' }),
       expect.objectContaining({ label: 'GPT-6.2 Sol', from: 'gpt-6.2-sol', to: 'gpt-6.2-sol' }),
       expect.objectContaining({ label: 'GPT-6.2 Astra', from: 'gpt-6.2-astra', to: 'gpt-6.2-astra' }),
-      expect.objectContaining({ label: 'GPT-6.1', from: 'gpt-6.1', to: 'gpt-6.1-sol' }),
       expect.objectContaining({ label: 'GPT-6.1 Sol', from: 'gpt-6.1-sol', to: 'gpt-6.1-sol' }),
       expect.objectContaining({ label: 'GPT-6.1 Terra', from: 'gpt-6.1-terra', to: 'gpt-6.1-terra' }),
-      expect.objectContaining({ label: 'GPT-6', from: 'gpt-6', to: 'gpt-6' }),
-      expect.objectContaining({ label: 'GPT-6 Astra', from: 'gpt-6-astra', to: 'gpt-6-astra' })
+      expect.objectContaining({ label: 'GPT-6 Astra', from: 'gpt-6-astra', to: 'gpt-6-astra' }),
+      expect.objectContaining({ label: 'GPT-5.6 Sol', from: 'gpt-5.6-sol', to: 'gpt-5.6-sol' })
     ]))
+    expect(presets.map((p) => p.from)).not.toContain('gpt-6.3')
+    expect(presets.map((p) => p.from)).not.toContain('gpt-6.2')
+    expect(presets.map((p) => p.from)).not.toContain('gpt-6.1')
+    expect(presets.map((p) => p.from)).not.toContain('gpt-6')
+    expect(presets.map((p) => p.from)).not.toContain('gpt-5.6')
   })
 
   it('openai 平台名称会先归一化再匹配模型列表', () => {
@@ -59,11 +63,11 @@ describe('useModelWhitelist', () => {
     const models = getModelsByPlatform('openai', 'oauth')
 
     expect(models).toEqual([
-      'gpt-6.3', 'gpt-6.3-astra',
-      'gpt-6.2', 'gpt-6.2-sol', 'gpt-6.2-astra',
-      'gpt-6.1', 'gpt-6.1-sol', 'gpt-6.1-terra',
-      'gpt-6', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna',
-      'gpt-5.6', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna',
+      'gpt-6.3-astra',
+      'gpt-6.2-sol', 'gpt-6.2-astra',
+      'gpt-6.1-sol', 'gpt-6.1-terra',
+      'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna',
+      'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna',
       'codex-auto-review'
     ])
 

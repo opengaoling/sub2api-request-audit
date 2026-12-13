@@ -859,7 +859,10 @@ func TestImportCodexSessionsNormalizesExplicitLegacyModelMapping(t *testing.T) {
 	if _, exists := createdMapping["gpt-5.4"]; exists {
 		t.Fatalf("created model_mapping should strip gpt-5.4")
 	}
-	if createdMapping["gpt-6.2"] != "gpt-6.2-sol" || createdMapping["claude-sonnet-4-6"] != "gpt-6.2-sol" {
+	if _, exists := createdMapping["gpt-6.2"]; exists {
+		t.Fatalf("created model_mapping should not contain bare gpt-6.2")
+	}
+	if createdMapping["gpt-6.2-sol"] != "gpt-6.2-sol" || createdMapping["claude-sonnet-4-6"] != "gpt-6.2-sol" {
 		t.Fatalf("created model_mapping = %+v", createdMapping)
 	}
 
@@ -870,7 +873,10 @@ func TestImportCodexSessionsNormalizesExplicitLegacyModelMapping(t *testing.T) {
 	if _, exists := updatedMapping["gpt-5.4"]; exists {
 		t.Fatalf("updated model_mapping should strip gpt-5.4")
 	}
-	if updatedMapping["gpt-5.6"] != "gpt-5.6-sol" || updatedMapping["claude-sonnet-4-6"] != "gpt-6.2-sol" {
+	if _, exists := updatedMapping["gpt-5.6"]; exists {
+		t.Fatalf("updated model_mapping should not contain bare gpt-5.6")
+	}
+	if updatedMapping["gpt-5.6-sol"] != "gpt-5.6-sol" || updatedMapping["claude-sonnet-4-6"] != "gpt-6.2-sol" {
 		t.Fatalf("updated model_mapping = %+v", updatedMapping)
 	}
 }
