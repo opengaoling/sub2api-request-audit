@@ -11,6 +11,8 @@ func TestDefaultModelsIncludeBareGPT56Alias(t *testing.T) {
 }
 
 func TestDefaultModelsIncludeGPT62AndGPT61(t *testing.T) {
+	require.Contains(t, DefaultModelIDs(), "gpt-6.3")
+	require.Contains(t, DefaultModelIDs(), "gpt-6.3-astra")
 	require.Contains(t, DefaultModelIDs(), "gpt-6.2")
 	require.Contains(t, DefaultModelIDs(), "gpt-6.2-sol")
 	require.Contains(t, DefaultModelIDs(), "gpt-6.2-astra")
@@ -22,8 +24,13 @@ func TestDefaultModelsIncludeGPT62AndGPT61(t *testing.T) {
 	require.Contains(t, DefaultModelIDs(), "o4-mini")
 	require.Contains(t, DefaultModelIDs(), "gpt-4o")
 	require.Contains(t, DefaultModelIDs(), "gpt-4.1")
+	require.Equal(t, "gpt-6.3-astra", GPT63ModelID("gpt-6.3"))
+	require.Equal(t, "gpt-6.3-astra", GPT63ModelID("openai/gpt-6.3-astra-persistent"))
 	require.Equal(t, "gpt-6.2-sol", GPT62ModelID("gpt-6.2"))
 	require.Equal(t, "gpt-6.2-sol", GPT62ModelID("openai/gpt-6.2"))
+	require.Contains(t, CodexBaseInstructionsForModel("gpt-6.3-astra"), "based on GPT-6")
+	require.Error(t, ValidateGPT63ReasoningEffort("gpt-6.3-astra", "none"))
+	require.NoError(t, ValidateGPT63ReasoningEffort("gpt-6.3-astra", "persistent"))
 }
 
 func TestDefaultModelsIncludeGPT6Astra(t *testing.T) {

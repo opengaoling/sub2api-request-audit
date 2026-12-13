@@ -37,6 +37,9 @@ func normalizeKnownOpenAICodexModel(model string) string {
 		}
 	}
 
+	if base := openai.GPT63ModelID(normalized); base != "" {
+		return base
+	}
 	if base := openai.GPT62ModelID(normalized); base != "" {
 		return base
 	}
@@ -54,6 +57,8 @@ func normalizeKnownOpenAICodexModel(model string) string {
 	}
 
 	switch {
+	case normalized == "gpt-6.3":
+		return "gpt-6.3-astra"
 	case normalized == "gpt-6" || normalized == "gpt-6-astra":
 		return "gpt-6-astra"
 	case normalized == "gpt-6.2":

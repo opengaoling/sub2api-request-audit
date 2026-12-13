@@ -152,6 +152,10 @@ var DefaultBedrockModelMapping = map[string]string{
 // 参考 https://developers.openai.com/zh-Hans/api/docs/models
 // 与前端 useModelWhitelist.ts 中的 openAIOAuthModels 保持一致
 var DefaultOpenAIOAuthModelMapping = map[string]string{
+	// GPT-6.3 系列
+	"gpt-6.3":       "gpt-6.3-astra",
+	"gpt-6.3-astra": "gpt-6.3-astra",
+
 	// GPT-6.2 系列
 	"gpt-6.2":       "gpt-6.2-sol",
 	"gpt-6.2-sol":   "gpt-6.2-sol",

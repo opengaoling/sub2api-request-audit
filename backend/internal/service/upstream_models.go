@@ -469,12 +469,15 @@ func extractUpstreamModelIDs(body []byte) ([]string, error) {
 }
 
 func expandUpstreamModelAliases(models []string) []string {
+	hasGPT63Astra := false
 	hasGPT62Sol := false
 	hasGPT61Sol := false
 	hasGPT6Astra := false
 	hasGPT56Sol := false
 	for _, m := range models {
 		switch m {
+		case "gpt-6.3-astra":
+			hasGPT63Astra = true
 		case "gpt-6.2-sol":
 			hasGPT62Sol = true
 		case "gpt-6.1-sol":
@@ -484,6 +487,9 @@ func expandUpstreamModelAliases(models []string) []string {
 		case "gpt-5.6-sol":
 			hasGPT56Sol = true
 		}
+	}
+	if hasGPT63Astra {
+		models = append(models, "gpt-6.3")
 	}
 	if hasGPT62Sol {
 		models = append(models, "gpt-6.2")

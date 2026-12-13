@@ -83,6 +83,23 @@ var (
 		Mode:                                "chat",
 		SupportsPromptCaching:               true,
 	}
+	openAIGPT63AstraFallbackPricing = &LiteLLMModelPricing{
+		InputCostPerToken:                   8e-06,
+		InputCostPerTokenPriority:           16e-06,
+		OutputCostPerToken:                  40e-06,
+		OutputCostPerTokenPriority:          80e-06,
+		CacheCreationInputTokenCost:         10e-06,
+		CacheCreationInputTokenCostPriority: 20e-06,
+		CacheReadInputTokenCost:             0.4e-06,
+		CacheReadInputTokenCostPriority:     0.8e-06,
+		LongContextInputTokenThreshold:      272_000,
+		LongContextInputCostMultiplier:      2,
+		LongContextOutputCostMultiplier:     1.5,
+		SupportsServiceTier:                 true,
+		LiteLLMProvider:                     "openai",
+		Mode:                                "chat",
+		SupportsPromptCaching:               true,
+	}
 	openAIGPT62AstraFallbackPricing = &LiteLLMModelPricing{
 		InputCostPerToken:                   8e-6,
 		InputCostPerTokenPriority:           16e-6,
@@ -887,6 +904,9 @@ func normalizeModelNameForPricing(model string) string {
 		if canonical == "gpt-6" {
 			return "gpt-6-astra"
 		}
+		if canonical == "gpt-6.3" {
+			return "gpt-6.3-astra"
+		}
 		if canonical == "gpt-6.2" {
 			return "gpt-6.2-sol"
 		}
@@ -1082,6 +1102,12 @@ func (s *PricingService) matchOpenAIModel(model string) *LiteLLMModelPricing {
 			return pricing
 		}
 		return openAIGPT61TerraFallbackPricing
+	}
+	if base := openai.GPT63ModelID(model); base != "" {
+		if pricing, ok := s.pricingData[base]; ok {
+			return pricing
+		}
+		return openAIGPT63AstraFallbackPricing
 	}
 	if base := openai.GPT62ModelID(model); base != "" {
 		if pricing, ok := s.pricingData[base]; ok {

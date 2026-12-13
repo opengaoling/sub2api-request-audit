@@ -87,6 +87,8 @@ func TestIsModelSupported_OpenAIOAuthMigratedWhitelist(t *testing.T) {
 	}
 
 	supported := []string{
+		"gpt-6.3",
+		"gpt-6.3-astra",
 		"gpt-6.2",
 		"gpt-6.2-sol",
 		"gpt-6.2-astra",
@@ -145,6 +147,7 @@ func TestIsModelSupported_OpenAIOAuthMigratedWhitelist(t *testing.T) {
 		require.False(t, account.IsModelSupported(model), "expected legacy model %q to be rejected", model)
 	}
 
+	require.Equal(t, "gpt-6.3-astra", account.GetMappedModel("gpt-6.3"))
 	require.Equal(t, "gpt-6.2-sol", account.GetMappedModel("gpt-6.2"))
 	require.Equal(t, "gpt-6.1-sol", account.GetMappedModel("gpt-6.1"))
 	require.Equal(t, "gpt-6-astra", account.GetMappedModel("gpt-6"))
@@ -166,6 +169,7 @@ func TestCreateAccount_AutoAssignsOpenAIOAuthGPT56PlusWhitelist(t *testing.T) {
 		SkipDefaultGroupBind: true,
 	})
 	require.NoError(t, err)
+	require.True(t, oauthAcc.IsModelSupported("gpt-6.3-astra"))
 	require.True(t, oauthAcc.IsModelSupported("gpt-6.2-sol"))
 	require.True(t, oauthAcc.IsModelSupported("gpt-5.6-sol"))
 	require.True(t, oauthAcc.IsModelSupported("codex-auto-review"))

@@ -5,6 +5,7 @@
 // OpenAI
 const openaiModels = [
   // GPT-6 系列
+  'gpt-6.3', 'gpt-6.3-astra',
   'gpt-6.2', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.2-astra-law',
   'gpt-6.1', 'gpt-6.1-sol', 'gpt-6.1-terra',
   'gpt-6', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-6-cyber', 'gpt-6-rosalind', 'gpt-6-astra-law',
@@ -51,6 +52,8 @@ const openaiModels = [
 
 // OpenAI OAuth (Codex / ChatGPT backend) 支持的模型（仅 5.6 及以后通用/推理模型，参考 developers.openai.com/zh-Hans/api/docs/models）
 export const openAIOAuthModels = [
+  // GPT-6.3 系列
+  'gpt-6.3', 'gpt-6.3-astra',
   // GPT-6.2 系列
   'gpt-6.2', 'gpt-6.2-sol', 'gpt-6.2-astra',
   // GPT-6.1 系列
@@ -299,6 +302,8 @@ const anthropicPresetMappings = [
 ]
 
 const openaiPresetMappings = [
+  { label: 'GPT-6.3', from: 'gpt-6.3', to: 'gpt-6.3-astra', color: 'bg-fuchsia-100 text-fuchsia-700 hover:bg-fuchsia-200 dark:bg-fuchsia-900/30 dark:text-fuchsia-400' },
+  { label: 'GPT-6.3 Astra', from: 'gpt-6.3-astra', to: 'gpt-6.3-astra', color: 'bg-fuchsia-100 text-fuchsia-700 hover:bg-fuchsia-200 dark:bg-fuchsia-900/30 dark:text-fuchsia-400' },
   { label: 'GPT-6.2', from: 'gpt-6.2', to: 'gpt-6.2-sol', color: 'bg-orange-100 text-orange-700 hover:bg-orange-200 dark:bg-orange-900/30 dark:text-orange-400' },
   { label: 'GPT-6.2 Sol', from: 'gpt-6.2-sol', to: 'gpt-6.2-sol', color: 'bg-orange-100 text-orange-700 hover:bg-orange-200 dark:bg-orange-900/30 dark:text-orange-400' },
   { label: 'GPT-6.2 Astra', from: 'gpt-6.2-astra', to: 'gpt-6.2-astra', color: 'bg-orange-100 text-orange-700 hover:bg-orange-200 dark:bg-orange-900/30 dark:text-orange-400' },

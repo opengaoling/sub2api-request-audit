@@ -157,6 +157,7 @@ func TestGetModelPricing_OpenAICompactAliasesFallback(t *testing.T) {
 		{model: "gpt5.4-mini", inputPrice: 7.5e-7, outputPrice: 4.5e-6, cacheRead: 7.5e-8, longContext: 0},
 		{model: "gpt5.3codexspark", inputPrice: 1.5e-6, outputPrice: 12e-6, cacheRead: 0.15e-6, longContext: 0},
 		{model: "gpt-6.1-terra", inputPrice: 1e-6, outputPrice: 5e-6, cacheRead: 0.05e-6, longContext: 272000},
+		{model: "gpt-6.3-astra", inputPrice: 8e-6, outputPrice: 40e-6, cacheRead: 0.4e-6, longContext: 272000},
 		{model: "gpt-6.2-sol", inputPrice: 2e-6, outputPrice: 10e-6, cacheRead: 0.1e-6, longContext: 272000},
 		{model: "gpt-6.2-astra", inputPrice: 8e-6, outputPrice: 40e-6, cacheRead: 0.4e-6, longContext: 272000},
 		{model: "gpt-6.1-sol", inputPrice: 2e-6, outputPrice: 10e-6, cacheRead: 0.1e-6, longContext: 272000},
@@ -1106,7 +1107,8 @@ func TestOpenAIUltrafastMultiplier(t *testing.T) {
 	require.Equal(t, 6.0, openAIUltrafastMultiplier("gpt-6.1-sol", before))
 	require.Equal(t, 6.0, openAIUltrafastMultiplier("gpt-6.1-sol", after))
 
-	// Other models do not support ultrafast
+	// Other models support checks
+	require.True(t, openAIModelSupportsUltrafast("gpt-6.3"))
 	require.True(t, openAIModelSupportsUltrafast("gpt-6.2"))
 	require.True(t, openAIModelSupportsUltrafast("gpt-6.1"))
 	require.False(t, openAIModelSupportsUltrafast("gpt-5.4"))

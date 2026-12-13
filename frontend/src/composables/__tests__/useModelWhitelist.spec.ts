@@ -17,6 +17,8 @@ describe('useModelWhitelist', () => {
     expect(models).toContain('gpt-5.6')
     expect(models).toContain('gpt-6')
     expect(models).toContain('gpt-6-astra')
+    expect(models).toContain('gpt-6.3')
+    expect(models).toContain('gpt-6.3-astra')
     expect(models).toContain('gpt-6.2')
     expect(models).toContain('gpt-6.2-sol')
     expect(models).toContain('gpt-6.2-astra')
@@ -36,6 +38,8 @@ describe('useModelWhitelist', () => {
 
   it('openai 预设映射包含 GPT-6 别名和 Astra', () => {
     expect(getPresetMappingsByPlatform('openai')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ label: 'GPT-6.3', from: 'gpt-6.3', to: 'gpt-6.3-astra' }),
+      expect.objectContaining({ label: 'GPT-6.3 Astra', from: 'gpt-6.3-astra', to: 'gpt-6.3-astra' }),
       expect.objectContaining({ label: 'GPT-6.2', from: 'gpt-6.2', to: 'gpt-6.2-sol' }),
       expect.objectContaining({ label: 'GPT-6.2 Sol', from: 'gpt-6.2-sol', to: 'gpt-6.2-sol' }),
       expect.objectContaining({ label: 'GPT-6.2 Astra', from: 'gpt-6.2-astra', to: 'gpt-6.2-astra' }),
@@ -55,6 +59,7 @@ describe('useModelWhitelist', () => {
     const models = getModelsByPlatform('openai', 'oauth')
 
     expect(models).toEqual([
+      'gpt-6.3', 'gpt-6.3-astra',
       'gpt-6.2', 'gpt-6.2-sol', 'gpt-6.2-astra',
       'gpt-6.1', 'gpt-6.1-sol', 'gpt-6.1-terra',
       'gpt-6', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna',

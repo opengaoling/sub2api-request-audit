@@ -216,7 +216,7 @@ func TestFetchUpstreamSupportedModelsParsesOpenAIOAuthCodexResponse(t *testing.T
 	upstream := &httpUpstreamRecorder{resp: &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
-		Body:       io.NopCloser(strings.NewReader(`{"models":[{"slug":"gpt-6.2-sol"},{"slug":"gpt-6.2-astra"},{"slug":"gpt-6.1-sol"}]}`)),
+		Body:       io.NopCloser(strings.NewReader(`{"models":[{"slug":"gpt-6.3-astra"},{"slug":"gpt-6.2-sol"},{"slug":"gpt-6.2-astra"},{"slug":"gpt-6.1-sol"}]}`)),
 	}}
 	svc := &AccountTestService{
 		httpUpstream: upstream,
@@ -232,6 +232,8 @@ func TestFetchUpstreamSupportedModelsParsesOpenAIOAuthCodexResponse(t *testing.T
 		},
 	})
 	require.NoError(t, err)
+	require.Contains(t, models, "gpt-6.3")
+	require.Contains(t, models, "gpt-6.3-astra")
 	require.Contains(t, models, "gpt-6.2")
 	require.Contains(t, models, "gpt-6.2-sol")
 	require.Contains(t, models, "gpt-6.2-astra")

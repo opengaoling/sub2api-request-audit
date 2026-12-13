@@ -283,6 +283,7 @@ func TestImportDataNormalizesOpenAIOAuthExplicitLegacyModelMapping(t *testing.T)
 		"data": map[string]any{
 			"type":    dataType,
 			"version": dataVersion,
+			"proxies": []map[string]any{},
 			"accounts": []map[string]any{
 				{
 					"name":     "legacy-oauth",
