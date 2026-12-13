@@ -490,10 +490,8 @@ $( [ -n "$INPUT_EMAIL" ] && [ "$INPUT_EMAIL" != "0" ] && echo "    tls ${INPUT_E
 
     reverse_proxy sub2api:8080 {
         header_up X-Real-IP {remote_host}
-        header_up X-Forwarded-For {remote_host}
         header_up X-Forwarded-Proto {scheme}
         header_up X-Forwarded-Host {host}
-        header_up CF-Connecting-IP {http.request.header.CF-Connecting-IP}
 
         transport http {
             keepalive 120s
@@ -535,6 +533,7 @@ services:
       - SERVER_HOST=0.0.0.0
       - SERVER_PORT=8080
       - SERVER_MODE=release
+      - SERVER_TRUSTED_PROXIES=127.0.0.1/8,::1/128,172.16.0.0/12,10.0.0.0/8,192.168.0.0/16
       - RUN_MODE=standard
       - DATABASE_HOST=postgres
       - DATABASE_PORT=5432

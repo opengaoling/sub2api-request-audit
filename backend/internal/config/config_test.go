@@ -1964,3 +1964,12 @@ func TestLoad_DefaultGatewayImageStreamConfig(t *testing.T) {
 		t.Fatalf("image stream timeout = %d, want greater than ordinary stream timeout %d", cfg.Gateway.ImageStreamDataIntervalTimeout, cfg.Gateway.StreamDataIntervalTimeout)
 	}
 }
+
+func TestLoadConfig_ParsesCommaSeparatedServerTrustedProxiesEnv(t *testing.T) {
+	resetViperWithJWTSecret(t)
+	t.Setenv("SERVER_TRUSTED_PROXIES", "127.0.0.1/8, ::1/128 , 172.16.0.0/12")
+
+	cfg, err := load(true)
+	require.NoError(t, err)
+	require.Equal(t, []string{"127.0.0.1/8", "::1/128", "172.16.0.0/12"}, cfg.Server.TrustedProxies)
+}

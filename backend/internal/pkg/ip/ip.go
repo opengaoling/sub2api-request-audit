@@ -15,33 +15,54 @@ import (
 // 3. X-Forwarded-For (取第一个非私有 IP)
 // 4. c.ClientIP() (Gin 内置方法)
 func GetClientIP(c *gin.Context) string {
+	if c == nil {
+		return ""
+	}
 	// 1. Cloudflare
-	if ip := c.GetHeader("CF-Connecting-IP"); ip != "" {
-		return normalizeIP(ip)
+	if ip := extractHeaderIP(c.GetHeader("CF-Connecting-IP")); ip != "" {
+		return ip
 	}
 
 	// 2. Nginx X-Real-IP
-	if ip := c.GetHeader("X-Real-IP"); ip != "" {
-		return normalizeIP(ip)
+	if ip := extractHeaderIP(c.GetHeader("X-Real-IP")); ip != "" {
+		return ip
 	}
 
 	// 3. X-Forwarded-For (多个 IP 时取第一个公网 IP)
 	if xff := c.GetHeader("X-Forwarded-For"); xff != "" {
 		ips := strings.Split(xff, ",")
-		for _, ip := range ips {
-			ip = strings.TrimSpace(ip)
-			if ip != "" && !isPrivateIP(ip) {
-				return normalizeIP(ip)
+		firstValid := ""
+		for _, raw := range ips {
+			candidate := normalizeIP(raw)
+			if candidate == "" || net.ParseIP(candidate) == nil {
+				continue
+			}
+			if firstValid == "" {
+				firstValid = candidate
+			}
+			if !isPrivateIP(candidate) {
+				return candidate
 			}
 		}
-		// 如果都是私有 IP，返回第一个
-		if len(ips) > 0 {
-			return normalizeIP(strings.TrimSpace(ips[0]))
+		// 如果都是私有 IP，返回第一个有效 IP
+		if firstValid != "" {
+			return firstValid
 		}
 	}
 
 	// 4. Gin 内置方法
 	return normalizeIP(c.ClientIP())
+}
+
+// extractHeaderIP 从单值/逗号分隔请求头中提取首个合法 IP。
+func extractHeaderIP(raw string) string {
+	for _, part := range strings.Split(raw, ",") {
+		candidate := normalizeIP(part)
+		if candidate != "" && net.ParseIP(candidate) != nil {
+			return candidate
+		}
+	}
+	return ""
 }
 
 // GetTrustedClientIP 从 Gin 的可信代理解析链提取客户端 IP。

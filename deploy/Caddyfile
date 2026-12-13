@@ -30,7 +30,7 @@ api.sub2api.com {
 	# =========================================================================
 	# 反向代理配置
 	# =========================================================================
-	reverse_proxy localhost:8080 {
+	reverse_proxy 127.0.0.1:8080 {
 		# 健康检查
 		health_uri /health
 		health_interval 30s
@@ -43,14 +43,12 @@ api.sub2api.com {
 		lb_try_interval 250ms
 		
 		# 传递真实客户端信息
-		# 兼容 Cloudflare 和直连：后端应优先读取 CF-Connecting-IP，其次 X-Real-IP
+		# 注意：Caddy v2 会自动保留并追加 X-Forwarded-For、设置 X-Forwarded-Proto/Host 并透传 CF-Connecting-IP；
+		# 切勿使用 header_up X-Forwarded-For {remote_host}，否则会在经过 Cloudflare 等 CDN 时覆盖原始客户端 IP；
+		# 也不要用占位符覆盖 CF-Connecting-IP，避免非 Cloudflare 请求被注入空请求头。
 		header_up X-Real-IP {remote_host}
-		header_up X-Forwarded-For {remote_host}
 		header_up X-Forwarded-Proto {scheme}
 		header_up X-Forwarded-Host {host}
-		# 保留 Cloudflare 原始头（如果存在）
-		# 后端获取 IP 的优先级建议: CF-Connecting-IP → X-Real-IP → X-Forwarded-For
-		header_up CF-Connecting-IP {http.request.header.CF-Connecting-IP}
 		
 		# 连接池优化
 		transport http {

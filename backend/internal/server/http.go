@@ -26,6 +26,32 @@ var ProviderSet = wire.NewSet(
 	ProvideHTTPServer,
 )
 
+var defaultLoopbackTrustedProxies = []string{"127.0.0.1/8", "::1/128"}
+
+func configureTrustedProxies(r *gin.Engine, cfg *config.Config) {
+	if r == nil {
+		return
+	}
+	// Align Gin's trusted proxy header extraction priority with ip.GetClientIP so
+	// CF-Connecting-IP (e.g. Cloudflare -> local Caddy/Nginx) is honored when the
+	// immediate TCP peer is in TrustedProxies.
+	r.RemoteIPHeaders = []string{"CF-Connecting-IP", "X-Forwarded-For", "X-Real-IP"}
+
+	if cfg != nil && len(cfg.Server.TrustedProxies) > 0 {
+		if err := r.SetTrustedProxies(cfg.Server.TrustedProxies); err != nil {
+			log.Printf("Failed to set trusted proxies: %v", err)
+		}
+		return
+	}
+
+	// Default to trusting loopback proxies only (127.0.0.1/8, ::1/128) so local
+	// reverse proxies such as Caddy/Nginx do not collapse client IPs to 127.0.0.1
+	// while untrusted direct peers remain unable to spoof forwarding headers.
+	if err := r.SetTrustedProxies(defaultLoopbackTrustedProxies); err != nil {
+		log.Printf("Failed to set default loopback trusted proxies: %v", err)
+	}
+}
+
 // ProvideRouter 提供路由器
 func ProvideRouter(
 	cfg *config.Config,
@@ -45,18 +71,7 @@ func ProvideRouter(
 
 	r := gin.New()
 	r.Use(middleware2.Recovery())
-	if len(cfg.Server.TrustedProxies) > 0 {
-		if err := r.SetTrustedProxies(cfg.Server.TrustedProxies); err != nil {
-			log.Printf("Failed to set trusted proxies: %v", err)
-		}
-	} else {
-		if err := r.SetTrustedProxies(nil); err != nil {
-			log.Printf("Failed to disable trusted proxies: %v", err)
-		}
-		if cfg.Server.Mode == "release" {
-			log.Printf("Warning: server.trusted_proxies is empty in release mode; client IP trust chain is disabled")
-		}
-	}
+	configureTrustedProxies(r, cfg)
 
 	// Wire up websearch Manager builder so it initializes on startup and rebuilds on config save.
 	settingService.SetWebSearchManagerBuilder(context.Background(), func(cfg *service.WebSearchEmulationConfig, proxyURLs map[int64]string) {

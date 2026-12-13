@@ -24,8 +24,10 @@ server:
   # 用于生成邮件中的外部链接（例如：重置密码链接）的前端基础地址
   # Example: "https://example.com"
   frontend_url: ""
-  # Trusted proxies for X-Forwarded-For parsing (CIDR/IP). Empty disables trusted proxies.
-  # 信任的代理地址（CIDR/IP 格式），用于解析 X-Forwarded-For 头。留空则禁用代理信任。
+  # Trusted proxies for forwarded client IP parsing (CIDR/IP).
+  # Empty defaults to trusting loopback proxies only (127.0.0.1/8, ::1/128).
+  # 信任的代理地址（CIDR/IP 格式），用于解析反代传递的客户端 IP。
+  # 留空时默认仅信任本机回环代理（127.0.0.1/8、::1/128）；若反代在 Docker 网桥内请加上对应网段。
   trusted_proxies: []
   # Global max request body size in bytes (default: 256MB)
   # 全局最大请求体大小（字节，默认 256MB）
