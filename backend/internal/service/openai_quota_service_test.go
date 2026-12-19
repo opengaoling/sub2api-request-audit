@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -151,4 +152,61 @@ func TestOpenAIQuotaRefreshIntervalIsOneHour(t *testing.T) {
 	if openaiQuotaRefreshInterval != time.Hour {
 		t.Fatalf("openaiQuotaRefreshInterval = %v, want %v", openaiQuotaRefreshInterval, time.Hour)
 	}
+}
+
+type failingProxyRepoStub struct {
+	ProxyRepository
+	proxy *Proxy
+	err   error
+}
+
+func (r *failingProxyRepoStub) GetByID(_ context.Context, _ int64) (*Proxy, error) {
+	return r.proxy, r.err
+}
+
+func TestResolveRequiredProxyURL_FailsClosedWhenProxyUnavailable(t *testing.T) {
+	proxyID := int64(99)
+	account := &Account{ID: 1, ProxyID: &proxyID}
+
+	_, err := resolveRequiredProxyURL(context.Background(), account, nil)
+	require.Error(t, err)
+
+	_, err = resolveRequiredProxyURL(context.Background(), account, &failingProxyRepoStub{err: errors.New("db error")})
+	require.Error(t, err)
+
+	_, err = resolveRequiredProxyURL(context.Background(), account, &failingProxyRepoStub{proxy: nil})
+	require.Error(t, err)
+
+	directURL, err := resolveRequiredProxyURL(context.Background(), &Account{ID: 2}, nil)
+	require.NoError(t, err)
+	require.Empty(t, directURL)
+}
+
+func TestOpenAIQuotaService_RefreshStaleUsageSkipsNonRateLimited(t *testing.T) {
+	svc := &OpenAIQuotaService{}
+	account := &Account{
+		ID:          10,
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
+		Credentials: map[string]any{"chatgpt_account_id": "org-1"},
+	}
+	require.NoError(t, svc.RefreshStaleUsage(context.Background(), account))
+}
+
+func TestAnthropicQuotaSnapshotStaleAndRecovered(t *testing.T) {
+	now := time.Date(2026, 8, 5, 10, 0, 0, 0, time.UTC)
+	account := &Account{
+		Platform: PlatformAnthropic,
+		Type:     AccountTypeOAuth,
+		Extra:    map[string]any{"passive_usage_sampled_at": now.Add(-anthropicQuotaRefreshInterval - time.Second).Format(time.RFC3339)},
+	}
+	require.True(t, isAnthropicQuotaSnapshotStale(account, now))
+	account.Extra["passive_usage_sampled_at"] = now.Add(-5 * time.Minute).Format(time.RFC3339)
+	require.False(t, isAnthropicQuotaSnapshotStale(account, now))
+
+	resetAt := now.Add(time.Hour)
+	require.False(t, anthropicUsageRecovered(&UsageInfo{FiveHour: &UsageProgress{Utilization: 0}}))
+	require.False(t, anthropicUsageRecovered(&UsageInfo{FiveHour: &UsageProgress{Utilization: 100, ResetsAt: &resetAt}}))
+	require.True(t, anthropicUsageRecovered(&UsageInfo{FiveHour: &UsageProgress{Utilization: 0, ResetsAt: &resetAt}}))
+	require.True(t, anthropicUsageRecovered(&UsageInfo{FiveHour: &UsageProgress{Utilization: 55, ResetsAt: &resetAt}}))
 }

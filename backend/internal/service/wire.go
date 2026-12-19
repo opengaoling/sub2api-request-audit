@@ -87,6 +87,8 @@ func ProvideTokenRefreshService(
 	refreshAPI *OAuthRefreshAPI,
 	runtimeBlocker AccountRuntimeBlocker,
 	openAIQuotaService *OpenAIQuotaService,
+	accountUsageService *AccountUsageService,
+	rateLimitService *RateLimitService,
 ) *TokenRefreshService {
 	svc := NewTokenRefreshService(accountRepo, oauthService, openaiOAuthService, geminiOAuthService, antigravityOAuthService, cacheInvalidator, schedulerCache, cfg, tempUnschedCache)
 	// 注入 OpenAI privacy opt-out 依赖
@@ -97,6 +99,11 @@ func ProvideTokenRefreshService(
 	svc.SetRefreshPolicy(DefaultBackgroundRefreshPolicy())
 	svc.SetAccountRuntimeBlocker(runtimeBlocker)
 	svc.SetOpenAIQuotaRefresher(openAIQuotaService)
+	if accountUsageService != nil {
+		accountUsageService.SetProxyRepo(proxyRepo)
+		accountUsageService.SetRateLimitService(rateLimitService)
+		svc.SetAnthropicQuotaRefresher(accountUsageService)
+	}
 	svc.Start()
 	return svc
 }

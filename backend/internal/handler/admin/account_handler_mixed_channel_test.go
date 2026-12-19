@@ -208,6 +208,7 @@ func TestBulkUpdateAcceptsFilterTargetRequest(t *testing.T) {
 			"status":       "active",
 			"group":        "12",
 			"privacy_mode": "blocked",
+			"plan_type":    "pro",
 			"search":       "bulk-target",
 		},
 		"schedulable": true,

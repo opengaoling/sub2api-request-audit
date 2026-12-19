@@ -246,6 +246,7 @@ func (s *AccountRepoSuite) TestListWithFilters() {
 		search      string
 		groupID     int64
 		privacyMode string
+		planType    string
 		wantCount   int
 		validate    func(accounts []service.Account)
 	}{
@@ -433,6 +434,47 @@ func (s *AccountRepoSuite) TestListWithFilters() {
 				s.ElementsMatch([]string{"privacy-unset", "privacy-empty"}, names)
 			},
 		},
+		{
+			name: "filter_by_plan_type_pro",
+			setup: func(client *dbent.Client) {
+				mustCreateAccount(s.T(), client, &service.Account{Name: "plan-pro-lower", Credentials: map[string]any{"plan_type": "pro"}})
+				mustCreateAccount(s.T(), client, &service.Account{Name: "plan-pro-upper", Credentials: map[string]any{"plan_type": "Pro"}})
+				mustCreateAccount(s.T(), client, &service.Account{Name: "plan-chatgptpro", Credentials: map[string]any{"plan_type": "chatgptpro"}})
+				mustCreateAccount(s.T(), client, &service.Account{Name: "plan-plus", Credentials: map[string]any{"plan_type": "plus"}})
+			},
+			planType:  "pro",
+			wantCount: 3,
+			validate: func(accounts []service.Account) {
+				names := []string{accounts[0].Name, accounts[1].Name, accounts[2].Name}
+				s.ElementsMatch([]string{"plan-pro-lower", "plan-pro-upper", "plan-chatgptpro"}, names)
+			},
+		},
+		{
+			name: "filter_by_plan_type_case_insensitive",
+			setup: func(client *dbent.Client) {
+				mustCreateAccount(s.T(), client, &service.Account{Name: "plan-ultra", Credentials: map[string]any{"plan_type": "Ultra"}})
+				mustCreateAccount(s.T(), client, &service.Account{Name: "plan-free", Credentials: map[string]any{"plan_type": "free"}})
+			},
+			planType:  "ultra",
+			wantCount: 1,
+			validate: func(accounts []service.Account) {
+				s.Require().Equal("plan-ultra", accounts[0].Name)
+			},
+		},
+		{
+			name: "filter_by_plan_type_unset",
+			setup: func(client *dbent.Client) {
+				mustCreateAccount(s.T(), client, &service.Account{Name: "plan-unset", Credentials: nil})
+				mustCreateAccount(s.T(), client, &service.Account{Name: "plan-empty", Credentials: map[string]any{"plan_type": "  "}})
+				mustCreateAccount(s.T(), client, &service.Account{Name: "plan-plus", Credentials: map[string]any{"plan_type": "plus"}})
+			},
+			planType:  service.AccountPlanTypeUnsetFilter,
+			wantCount: 2,
+			validate: func(accounts []service.Account) {
+				names := []string{accounts[0].Name, accounts[1].Name}
+				s.ElementsMatch([]string{"plan-unset", "plan-empty"}, names)
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -445,7 +487,7 @@ func (s *AccountRepoSuite) TestListWithFilters() {
 
 			tt.setup(client)
 
-			accounts, page, err := repo.ListWithFilters(ctx, pagination.PaginationParams{Page: 1, PageSize: 10}, tt.platform, tt.accType, tt.status, tt.search, tt.groupID, tt.privacyMode)
+			accounts, page, err := repo.ListWithFilters(ctx, pagination.PaginationParams{Page: 1, PageSize: 10}, tt.platform, tt.accType, tt.status, tt.search, tt.groupID, tt.privacyMode, tt.planType)
 			s.Require().NoError(err)
 			s.Require().Len(accounts, tt.wantCount)
 			// Regression guard for issue #3601: when the whole result set fits on a single page,
@@ -517,7 +559,7 @@ func (s *AccountRepoSuite) TestPreload_And_VirtualFields() {
 	s.Require().Len(got.Groups, 1, "expected Groups to be populated")
 	s.Require().Equal(group.ID, got.Groups[0].ID)
 
-	accounts, page, err := s.repo.ListWithFilters(s.ctx, pagination.PaginationParams{Page: 1, PageSize: 10}, "", "", "", "acc", 0, "")
+	accounts, page, err := s.repo.ListWithFilters(s.ctx, pagination.PaginationParams{Page: 1, PageSize: 10}, "", "", "", "acc", 0, "", "")
 	s.Require().NoError(err, "ListWithFilters")
 	s.Require().Equal(int64(1), page.Total)
 	s.Require().Len(accounts, 1)

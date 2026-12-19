@@ -140,7 +140,11 @@ func (s *OpenAIQuotaService) QueryUsage(ctx context.Context, accountID int64) (*
 }
 
 func (s *OpenAIQuotaService) RefreshStaleUsage(ctx context.Context, account *Account) error {
-	if s == nil || account == nil || !account.IsOpenAIOAuth() {
+	if s == nil || account == nil || !account.IsOpenAIOAuth() || !account.IsRateLimited() {
+		return nil
+	}
+	if strings.TrimSpace(account.GetCredential("chatgpt_account_id")) == "" &&
+		strings.TrimSpace(account.GetCredential("organization_id")) == "" {
 		return nil
 	}
 	if !isOpenAIQuotaSnapshotStale(account, time.Now()) {
@@ -338,17 +342,42 @@ func (s *OpenAIQuotaService) prepareUpstreamCall(ctx context.Context, accountID 
 		return "", "", "", infraerrors.New(http.StatusBadGateway, "OPENAI_QUOTA_TOKEN_UNAVAILABLE", "failed to acquire access token")
 	}
 
-	proxyURL := ""
-	if account.ProxyID != nil {
-		if account.Proxy != nil {
-			proxyURL = account.Proxy.URL()
-		} else if s.proxyRepo != nil {
-			if proxy, proxyErr := s.proxyRepo.GetByID(ctx, *account.ProxyID); proxyErr == nil && proxy != nil {
-				proxyURL = proxy.URL()
-			}
-		}
+	proxyURL, err := resolveRequiredProxyURL(ctx, account, s.proxyRepo)
+	if err != nil {
+		return "", "", "", infraerrors.Newf(http.StatusBadGateway, "OPENAI_QUOTA_PROXY_UNAVAILABLE", "proxy unavailable: %v", err)
 	}
 	return accessToken, chatGPTAccountID, proxyURL, nil
+}
+
+// resolveRequiredProxyURL resolves the proxy URL configured for an account and
+// fails closed when ProxyID is set so background/quota requests never leak the
+// server's direct egress IP.
+func resolveRequiredProxyURL(ctx context.Context, account *Account, proxyRepo ProxyRepository) (string, error) {
+	if account == nil || account.ProxyID == nil {
+		return "", nil
+	}
+	if account.Proxy != nil {
+		proxyURL := strings.TrimSpace(account.Proxy.URL())
+		if proxyURL == "" {
+			return "", fmt.Errorf("account proxy %d has empty URL", *account.ProxyID)
+		}
+		return proxyURL, nil
+	}
+	if proxyRepo == nil {
+		return "", fmt.Errorf("proxy repository unavailable for account proxy %d", *account.ProxyID)
+	}
+	proxy, err := proxyRepo.GetByID(ctx, *account.ProxyID)
+	if err != nil {
+		return "", fmt.Errorf("load account proxy %d: %w", *account.ProxyID, err)
+	}
+	if proxy == nil {
+		return "", fmt.Errorf("account proxy %d not found", *account.ProxyID)
+	}
+	proxyURL := strings.TrimSpace(proxy.URL())
+	if proxyURL == "" {
+		return "", fmt.Errorf("account proxy %d has empty URL", *account.ProxyID)
+	}
+	return proxyURL, nil
 }
 
 func buildCodexCommonHeaders(accessToken, chatGPTAccountID string) map[string]string {

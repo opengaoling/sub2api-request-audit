@@ -325,7 +325,8 @@ describe('BulkEditAccountModal', () => {
           status: 'active',
           group: '12',
           search: 'bulk-target',
-          privacy_mode: 'training_set_cf_blocked'
+          privacy_mode: 'training_set_cf_blocked',
+          plan_type: 'pro'
         },
         previewCount: 5,
         selectedPlatforms: ['openai'],
@@ -345,7 +346,8 @@ describe('BulkEditAccountModal', () => {
         status: 'active',
         group: '12',
         search: 'bulk-target',
-        privacy_mode: 'training_set_cf_blocked'
+        privacy_mode: 'training_set_cf_blocked',
+        plan_type: 'pro'
       },
       status: 'active'
     })

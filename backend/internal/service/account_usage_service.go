@@ -277,6 +277,28 @@ type AccountUsageService struct {
 	cache                   *UsageCache
 	identityCache           IdentityCache
 	tlsFPProfileService     *TLSFingerprintProfileService
+	proxyRepo               ProxyRepository
+	rateLimitService        *RateLimitService
+}
+
+const anthropicQuotaRefreshInterval = time.Hour
+
+// SetProxyRepo injects ProxyRepository so usage/quota fetches fail closed
+// instead of falling back to a direct connection when account.Proxy is missing.
+func (s *AccountUsageService) SetProxyRepo(proxyRepo ProxyRepository) {
+	if s == nil {
+		return
+	}
+	s.proxyRepo = proxyRepo
+}
+
+// SetRateLimitService injects RateLimitService so recovered rate limits can be
+// cleared through the full cache/scheduler path.
+func (s *AccountUsageService) SetRateLimitService(rateLimitService *RateLimitService) {
+	if s == nil {
+		return
+	}
+	s.rateLimitService = rateLimitService
 }
 
 // NewAccountUsageService 创建AccountUsageService实例
@@ -702,9 +724,9 @@ func (s *AccountUsageService) probeOpenAICodexSnapshot(ctx context.Context, acco
 	}
 	enforceCodexIdentityHeaders(req.Header)
 
-	proxyURL := ""
-	if account.ProxyID != nil && account.Proxy != nil {
-		proxyURL = account.Proxy.URL()
+	proxyURL, err := resolveRequiredProxyURL(ctx, account, s.proxyRepo)
+	if err != nil {
+		return nil, fmt.Errorf("openai probe proxy unavailable: %w", err)
 	}
 	client, err := httppool.GetClient(httppool.Options{
 		ProxyURL:              proxyURL,
@@ -1213,9 +1235,9 @@ func (s *AccountUsageService) fetchOAuthUsageRaw(ctx context.Context, account *A
 		return nil, fmt.Errorf("no access token available")
 	}
 
-	var proxyURL string
-	if account.ProxyID != nil && account.Proxy != nil {
-		proxyURL = account.Proxy.URL()
+	proxyURL, err := resolveRequiredProxyURL(ctx, account, s.proxyRepo)
+	if err != nil {
+		return nil, fmt.Errorf("usage query proxy unavailable: %w", err)
 	}
 
 	// 构建完整的选项
@@ -1234,6 +1256,103 @@ func (s *AccountUsageService) fetchOAuthUsageRaw(ctx context.Context, account *A
 	}
 
 	return s.usageFetcher.FetchUsageWithOptions(ctx, opts)
+}
+
+// RefreshStaleUsage refreshes usage for rate-limited Anthropic OAuth accounts
+// whose passive/active snapshot is older than anthropicQuotaRefreshInterval.
+func (s *AccountUsageService) RefreshStaleUsage(ctx context.Context, account *Account) error {
+	if s == nil || account == nil || account.Platform != PlatformAnthropic || account.Type != AccountTypeOAuth {
+		return nil
+	}
+	if account.IsSyntheticUITest() || !account.IsRateLimited() {
+		return nil
+	}
+	if strings.TrimSpace(account.GetCredential("access_token")) == "" {
+		return nil
+	}
+	if !isAnthropicQuotaSnapshotStale(account, time.Now()) {
+		return nil
+	}
+
+	apiResp, err := s.fetchOAuthUsageRaw(ctx, account)
+	if err != nil {
+		if s.cache != nil {
+			s.cache.apiCache.Store(account.ID, &apiUsageCache{
+				err:       err,
+				timestamp: time.Now(),
+			})
+		}
+		return err
+	}
+
+	now := time.Now()
+	if s.cache != nil {
+		s.cache.apiCache.Store(account.ID, &apiUsageCache{
+			response:  apiResp,
+			timestamp: now,
+		})
+	}
+
+	usage := s.buildUsageInfo(apiResp, &now)
+	s.syncActiveToPassive(ctx, account.ID, usage)
+	return s.reconcileRecoveredAnthropicRateLimit(ctx, account, usage)
+}
+
+func isAnthropicQuotaSnapshotStale(account *Account, now time.Time) bool {
+	if account == nil || account.Platform != PlatformAnthropic || account.Type != AccountTypeOAuth {
+		return false
+	}
+	if account.Extra == nil {
+		return true
+	}
+	raw, ok := account.Extra["passive_usage_sampled_at"]
+	if !ok {
+		return true
+	}
+	updatedAt, err := parseTime(fmt.Sprint(raw))
+	if err != nil {
+		return true
+	}
+	return now.Sub(updatedAt) >= anthropicQuotaRefreshInterval
+}
+
+func anthropicUsageRecovered(usage *UsageInfo) bool {
+	if usage == nil {
+		return false
+	}
+	windows := []*UsageProgress{usage.FiveHour, usage.SevenDay, usage.SevenDaySonnet, usage.SevenDayFable}
+	hasWindow := false
+	for _, w := range windows {
+		if w == nil || (w.ResetsAt == nil && w.Utilization == 0) {
+			continue
+		}
+		hasWindow = true
+		if w.Utilization >= 100 {
+			return false
+		}
+	}
+	return hasWindow
+}
+
+func (s *AccountUsageService) clearRecoveredRateLimit(ctx context.Context, accountID int64) error {
+	if s.rateLimitService != nil {
+		return s.rateLimitService.ClearRateLimit(ctx, accountID)
+	}
+	if s.accountRepo == nil {
+		return fmt.Errorf("account repository is not configured")
+	}
+	return s.accountRepo.ClearRateLimit(ctx, accountID)
+}
+
+func (s *AccountUsageService) reconcileRecoveredAnthropicRateLimit(ctx context.Context, account *Account, usage *UsageInfo) error {
+	if s == nil || account == nil || !account.IsRateLimited() || !anthropicUsageRecovered(usage) {
+		return nil
+	}
+	if err := s.clearRecoveredRateLimit(ctx, account.ID); err != nil {
+		return fmt.Errorf("clear recovered anthropic rate limit: %w", err)
+	}
+	slog.Info("anthropic_quota_refresh.rate_limit_recovered", "account_id", account.ID)
+	return nil
 }
 
 // parseTime 尝试多种格式解析时间

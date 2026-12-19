@@ -3,11 +3,13 @@ package service
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/imroc/req/v3"
 	"github.com/stretchr/testify/require"
 )
@@ -193,6 +195,8 @@ func TestTokenRefreshService_RefreshFailureDoesNotCallPrivacy(t *testing.T) {
 	}{
 		{name: "retry exhausted", err: errors.New("temporary upstream timeout")},
 		{name: "non retryable", err: errors.New("invalid_grant: token revoked")},
+		{name: "unauthorized typed 401", err: infraerrors.Unauthorized("UNAUTHORIZED", "token rejected")},
+		{name: "unauthorized plain status 401", err: errors.New("token refresh failed: status 401, body: {}")},
 	}
 
 	for _, tt := range tests {
@@ -234,52 +238,110 @@ func TestTokenRefreshService_RefreshFailureDoesNotCallPrivacy(t *testing.T) {
 
 type tokenRefreshOpenAIQuotaStub struct {
 	accountIDs []int64
+	errByID    map[int64]error
 }
 
 func (s *tokenRefreshOpenAIQuotaStub) RefreshStaleUsage(_ context.Context, account *Account) error {
 	s.accountIDs = append(s.accountIDs, account.ID)
+	if s.errByID != nil {
+		return s.errByID[account.ID]
+	}
 	return nil
 }
 
-func TestTokenRefreshService_RefreshesAllActiveOpenAIOAuthQuotaSnapshots(t *testing.T) {
-	repo := &tokenRefreshCandidateRepo{accounts: []Account{
-		{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: false},
-		{ID: 2, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive},
-		{ID: 3, Platform: PlatformAnthropic, Type: AccountTypeOAuth, Status: StatusActive},
-	}}
-	quota := &tokenRefreshOpenAIQuotaStub{}
-	svc := &TokenRefreshService{accountRepo: repo, openAIQuotaRefresher: quota}
-
-	svc.refreshOpenAIQuotaSnapshots(context.Background())
-
-	if len(quota.accountIDs) != 1 || quota.accountIDs[0] != 1 {
-		t.Fatalf("refreshed account IDs = %v, want [1]", quota.accountIDs)
-	}
-	if repo.listByPlatformCalls != 1 {
-		t.Fatalf("ListByPlatform calls = %d, want 1", repo.listByPlatformCalls)
-	}
+func disableQuotaRefreshDelaysForTest(t *testing.T) {
+	t.Helper()
+	prevMin, prevMax, prevCooldown := quotaRefreshMinJitter, quotaRefreshMaxJitter, quotaRefreshPerProxyCooldown
+	quotaRefreshMinJitter = 0
+	quotaRefreshMaxJitter = 0
+	quotaRefreshPerProxyCooldown = 0
+	t.Cleanup(func() {
+		quotaRefreshMinJitter = prevMin
+		quotaRefreshMaxJitter = prevMax
+		quotaRefreshPerProxyCooldown = prevCooldown
+	})
 }
 
-func TestTokenRefreshService_ThrottlesOpenAIQuotaRefreshes(t *testing.T) {
+func TestTokenRefreshService_RefreshesOnlyRateLimitedOAuthQuotaSnapshots(t *testing.T) {
+	disableQuotaRefreshDelaysForTest(t)
+	future := time.Now().Add(time.Hour)
+	fresh := time.Now().Add(-10 * time.Minute).Format(time.RFC3339)
 	repo := &tokenRefreshCandidateRepo{accounts: []Account{
-		{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive},
+		{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: false, RateLimitResetAt: &future, Credentials: map[string]any{"chatgpt_account_id": "org-1"}},
+		{ID: 2, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Credentials: map[string]any{"chatgpt_account_id": "org-2"}},
+		{ID: 3, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, RateLimitResetAt: &future, Credentials: map[string]any{"chatgpt_account_id": "org-3"}, Extra: map[string]any{"codex_usage_updated_at": fresh}},
+		{ID: 4, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, RateLimitResetAt: &future},
+		{ID: 5, Platform: PlatformAnthropic, Type: AccountTypeOAuth, Status: StatusActive, RateLimitResetAt: &future, Credentials: map[string]any{"access_token": "tok-5"}},
+		{ID: 6, Platform: PlatformAnthropic, Type: AccountTypeOAuth, Status: StatusActive, Credentials: map[string]any{"access_token": "tok-6"}},
+		{ID: 7, Platform: PlatformAnthropic, Type: AccountTypeOAuth, Status: StatusActive, RateLimitResetAt: &future, Credentials: map[string]any{"access_token": "tok-7"}, Extra: map[string]any{"passive_usage_sampled_at": fresh}},
+		{ID: 8, Platform: PlatformAnthropic, Type: AccountTypeSetupToken, Status: StatusActive, RateLimitResetAt: &future, Credentials: map[string]any{"access_token": "tok-8"}},
 	}}
-	quota := &tokenRefreshOpenAIQuotaStub{}
+	openaiQuota := &tokenRefreshOpenAIQuotaStub{}
+	anthropicQuota := &tokenRefreshOpenAIQuotaStub{}
+	svc := &TokenRefreshService{
+		accountRepo:             repo,
+		openAIQuotaRefresher:    openaiQuota,
+		anthropicQuotaRefresher: anthropicQuota,
+	}
+
+	svc.refreshRateLimitedQuotaSnapshots(context.Background())
+
+	require.Equal(t, []int64{1}, openaiQuota.accountIDs)
+	require.Equal(t, []int64{5}, anthropicQuota.accountIDs)
+	require.Equal(t, 2, repo.listByPlatformCalls)
+}
+
+func TestTokenRefreshService_ThrottlesAndBacksOffQuotaRefreshes(t *testing.T) {
+	disableQuotaRefreshDelaysForTest(t)
+	future := time.Now().Add(time.Hour)
+	repo := &tokenRefreshCandidateRepo{accounts: []Account{
+		{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, RateLimitResetAt: &future, Credentials: map[string]any{"chatgpt_account_id": "org-1"}},
+	}}
+	quota := &tokenRefreshOpenAIQuotaStub{
+		errByID: map[int64]error{
+			1: infraerrors.New(http.StatusTooManyRequests, "OPENAI_QUOTA_UPSTREAM_ERROR", "rate limited"),
+		},
+	}
 	svc := &TokenRefreshService{accountRepo: repo, openAIQuotaRefresher: quota}
 
-	svc.refreshOpenAIQuotaSnapshots(context.Background())
-	svc.refreshOpenAIQuotaSnapshots(context.Background())
+	svc.refreshRateLimitedQuotaSnapshots(context.Background())
+	svc.refreshRateLimitedQuotaSnapshots(context.Background())
 
-	if repo.listByPlatformCalls != 1 {
-		t.Fatalf("ListByPlatform calls after throttled refresh = %d, want 1", repo.listByPlatformCalls)
-	}
-	if len(quota.accountIDs) != 1 {
-		t.Fatalf("refreshed account IDs after throttled refresh = %v, want one account", quota.accountIDs)
-	}
+	require.Equal(t, 1, repo.listByPlatformCalls)
+	require.Len(t, quota.accountIDs, 1)
 
+	// After the hourly cycle resets, the 429-backed-off account must still be skipped.
 	svc.lastQuotaRefresh = time.Now().Add(-openaiQuotaRefreshInterval)
-	svc.refreshOpenAIQuotaSnapshots(context.Background())
-	if repo.listByPlatformCalls != 2 {
-		t.Fatalf("ListByPlatform calls after interval = %d, want 2", repo.listByPlatformCalls)
+	svc.refreshRateLimitedQuotaSnapshots(context.Background())
+	require.Equal(t, 2, repo.listByPlatformCalls)
+	require.Len(t, quota.accountIDs, 1)
+	require.Zero(t, repo.setErrorCalls)
+}
+
+func TestTokenRefreshService_MarksAccountErrorOnQuotaRefresh401(t *testing.T) {
+	disableQuotaRefreshDelaysForTest(t)
+	future := time.Now().Add(time.Hour)
+	repo := &tokenRefreshCandidateRepo{accounts: []Account{
+		{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, RateLimitResetAt: &future, Credentials: map[string]any{"chatgpt_account_id": "org-1"}},
+		{ID: 2, Platform: PlatformAnthropic, Type: AccountTypeOAuth, Status: StatusActive, RateLimitResetAt: &future, Credentials: map[string]any{"access_token": "tok-2"}},
+	}}
+	openaiQuota := &tokenRefreshOpenAIQuotaStub{
+		errByID: map[int64]error{
+			1: infraerrors.New(http.StatusUnauthorized, "OPENAI_QUOTA_UPSTREAM_ERROR", "upstream returned status 401"),
+		},
 	}
+	anthropicQuota := &tokenRefreshOpenAIQuotaStub{
+		errByID: map[int64]error{
+			2: infraerrors.New(http.StatusUnauthorized, "UPSTREAM_ERROR", "API returned status 401"),
+		},
+	}
+	svc := &TokenRefreshService{
+		accountRepo:             repo,
+		openAIQuotaRefresher:    openaiQuota,
+		anthropicQuotaRefresher: anthropicQuota,
+	}
+
+	svc.refreshRateLimitedQuotaSnapshots(context.Background())
+
+	require.Equal(t, 2, repo.setErrorCalls)
 }

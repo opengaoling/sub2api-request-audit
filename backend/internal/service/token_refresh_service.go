@@ -5,11 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
+	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
 
 const (
@@ -17,6 +21,14 @@ const (
 	tokenRefreshTempUnschedDuration = 10 * time.Minute
 
 	tokenRefreshRetryExhaustedReasonPrefix = "token refresh retry exhausted:"
+)
+
+var (
+	quotaRefreshMinJitter        = 2 * time.Second
+	quotaRefreshMaxJitter        = 10 * time.Second
+	quotaRefreshPerProxyCooldown = 15 * time.Second
+	quotaRefreshBackoff429       = 2 * time.Hour
+	quotaRefreshBackoffAuth      = 6 * time.Hour
 )
 
 // TokenRefreshService OAuth token自动刷新服务
@@ -31,11 +43,13 @@ type TokenRefreshService struct {
 	schedulerCache       SchedulerCache   // 用于同步更新调度器缓存，解决 token 刷新后缓存不一致问题
 	tempUnschedCache     TempUnschedCache // 用于清除 Redis 中的临时不可调度缓存
 	refreshAPI           *OAuthRefreshAPI // 统一刷新 API
-	runtimeBlocker       AccountRuntimeBlocker
-	openAIQuotaRefresher OpenAIQuotaSnapshotRefresher
+	runtimeBlocker          AccountRuntimeBlocker
+	openAIQuotaRefresher    OpenAIQuotaSnapshotRefresher
+	anthropicQuotaRefresher AnthropicQuotaSnapshotRefresher
 
-	quotaRefreshMu   sync.Mutex
-	lastQuotaRefresh time.Time
+	quotaRefreshMu           sync.Mutex
+	lastQuotaRefresh         time.Time
+	quotaRefreshBackoffUntil map[int64]time.Time
 
 	// OpenAI privacy: 刷新成功后检查并设置 training opt-out
 	privacyClientFactory PrivacyClientFactory
@@ -47,6 +61,10 @@ type TokenRefreshService struct {
 }
 
 type OpenAIQuotaSnapshotRefresher interface {
+	RefreshStaleUsage(context.Context, *Account) error
+}
+
+type AnthropicQuotaSnapshotRefresher interface {
 	RefreshStaleUsage(context.Context, *Account) error
 }
 
@@ -121,6 +139,10 @@ func (s *TokenRefreshService) SetOpenAIQuotaRefresher(refresher OpenAIQuotaSnaps
 	s.openAIQuotaRefresher = refresher
 }
 
+func (s *TokenRefreshService) SetAnthropicQuotaRefresher(refresher AnthropicQuotaSnapshotRefresher) {
+	s.anthropicQuotaRefresher = refresher
+}
+
 func (s *TokenRefreshService) notifyAccountSchedulingBlocked(account *Account, until time.Time, reason string) {
 	if s == nil || s.runtimeBlocker == nil || account == nil {
 		return
@@ -141,6 +163,13 @@ func (s *TokenRefreshService) Start() {
 		slog.Info("token_refresh.service_disabled")
 		return
 	}
+
+	// Avoid blasting upstream rate-limited quota endpoints on every process restart.
+	s.quotaRefreshMu.Lock()
+	if s.lastQuotaRefresh.IsZero() {
+		s.lastQuotaRefresh = time.Now()
+	}
+	s.quotaRefreshMu.Unlock()
 
 	s.wg.Add(1)
 	go s.refreshLoop()
@@ -254,7 +283,7 @@ func (s *TokenRefreshService) processRefresh() {
 		}
 	}
 
-	s.refreshOpenAIQuotaSnapshots(ctx)
+	s.refreshRateLimitedQuotaSnapshots(ctx)
 
 	// 无刷新活动时降级为 Debug，有实际刷新活动时保持 Info
 	if needsRefresh == 0 && failed == 0 {
@@ -273,8 +302,8 @@ func (s *TokenRefreshService) processRefresh() {
 	}
 }
 
-func (s *TokenRefreshService) refreshOpenAIQuotaSnapshots(ctx context.Context) {
-	if s == nil || s.accountRepo == nil || s.openAIQuotaRefresher == nil {
+func (s *TokenRefreshService) refreshRateLimitedQuotaSnapshots(ctx context.Context) {
+	if s == nil || s.accountRepo == nil || (s.openAIQuotaRefresher == nil && s.anthropicQuotaRefresher == nil) {
 		return
 	}
 	now := time.Now()
@@ -286,19 +315,177 @@ func (s *TokenRefreshService) refreshOpenAIQuotaSnapshots(ctx context.Context) {
 	s.lastQuotaRefresh = now
 	s.quotaRefreshMu.Unlock()
 
-	accounts, err := s.accountRepo.ListByPlatform(ctx, PlatformOpenAI)
-	if err != nil {
-		slog.Warn("openai_quota_refresh.list_accounts_failed", "error", err)
+	type quotaRefreshCandidate struct {
+		account   Account
+		platform  string
+		refresher func(context.Context, *Account) error
+	}
+
+	candidates := make([]quotaRefreshCandidate, 0)
+	collectCandidates := func(platform string, refresher func(context.Context, *Account) error, match func(*Account) bool) {
+		accounts, err := s.accountRepo.ListByPlatform(ctx, platform)
+		if err != nil {
+			slog.Warn("quota_refresh.list_accounts_failed", "platform", platform, "error", err)
+			return
+		}
+		for i := range accounts {
+			account := accounts[i]
+			if !match(&account) {
+				continue
+			}
+			if s.isQuotaRefreshBackedOff(account.ID, now) {
+				continue
+			}
+			candidates = append(candidates, quotaRefreshCandidate{
+				account:   account,
+				platform:  platform,
+				refresher: refresher,
+			})
+		}
+	}
+
+	if s.openAIQuotaRefresher != nil {
+		collectCandidates(PlatformOpenAI, s.openAIQuotaRefresher.RefreshStaleUsage, func(a *Account) bool {
+			if !a.IsOpenAIOAuth() || !a.IsRateLimited() {
+				return false
+			}
+			if strings.TrimSpace(a.GetCredential("chatgpt_account_id")) == "" &&
+				strings.TrimSpace(a.GetCredential("organization_id")) == "" {
+				return false
+			}
+			return isOpenAIQuotaSnapshotStale(a, now)
+		})
+	}
+
+	if s.anthropicQuotaRefresher != nil {
+		collectCandidates(PlatformAnthropic, s.anthropicQuotaRefresher.RefreshStaleUsage, func(a *Account) bool {
+			if a.Platform != PlatformAnthropic || a.Type != AccountTypeOAuth || a.IsSyntheticUITest() || !a.IsRateLimited() {
+				return false
+			}
+			if strings.TrimSpace(a.GetCredential("access_token")) == "" {
+				return false
+			}
+			return isAnthropicQuotaSnapshotStale(a, now)
+		})
+	}
+
+	if len(candidates) == 0 {
 		return
 	}
-	for i := range accounts {
-		account := &accounts[i]
-		if !account.IsOpenAIOAuth() {
-			continue
+
+	rand.Shuffle(len(candidates), func(i, j int) {
+		candidates[i], candidates[j] = candidates[j], candidates[i]
+	})
+
+	lastProxyHit := make(map[int64]time.Time, len(candidates))
+	for i := range candidates {
+		c := &candidates[i]
+		if !s.waitQuotaRefreshTurn(ctx, c.account.ProxyID, lastProxyHit) {
+			return
 		}
-		if err := s.openAIQuotaRefresher.RefreshStaleUsage(ctx, account); err != nil {
-			slog.Warn("openai_quota_refresh.account_failed", "account_id", account.ID, "error", err)
+		proxyKey := int64(0)
+		if c.account.ProxyID != nil {
+			proxyKey = *c.account.ProxyID
 		}
+		lastProxyHit[proxyKey] = time.Now()
+		if err := c.refresher(ctx, &c.account); err != nil {
+			s.handleQuotaRefreshFailure(ctx, &c.account, err, time.Now())
+			slog.Warn("quota_refresh.account_failed", "platform", c.platform, "account_id", c.account.ID, "error", err)
+		}
+	}
+}
+
+func (s *TokenRefreshService) isQuotaRefreshBackedOff(accountID int64, now time.Time) bool {
+	s.quotaRefreshMu.Lock()
+	defer s.quotaRefreshMu.Unlock()
+	if s.quotaRefreshBackoffUntil == nil {
+		return false
+	}
+	until, ok := s.quotaRefreshBackoffUntil[accountID]
+	if !ok {
+		return false
+	}
+	if !now.Before(until) {
+		delete(s.quotaRefreshBackoffUntil, accountID)
+		return false
+	}
+	return true
+}
+
+func (s *TokenRefreshService) handleQuotaRefreshFailure(ctx context.Context, account *Account, err error, now time.Time) {
+	if err == nil || account == nil {
+		return
+	}
+	unauthorized := IsUnauthorizedRefreshError(err)
+	if unauthorized {
+		errorMsg := fmt.Sprintf("Quota refresh failed (unauthorized): %v", err)
+		s.notifyAccountSchedulingBlocked(account, time.Time{}, "quota_refresh_unauthorized")
+		if s.accountRepo != nil {
+			if setErr := s.accountRepo.SetError(ctx, account.ID, errorMsg); setErr != nil {
+				slog.Error("quota_refresh.set_error_status_failed",
+					"account_id", account.ID,
+					"error", setErr,
+				)
+			}
+		}
+	}
+
+	var backoff time.Duration
+	if unauthorized {
+		backoff = quotaRefreshBackoffAuth
+	} else if appErr := infraerrors.FromError(err); appErr != nil {
+		switch appErr.Code {
+		case http.StatusTooManyRequests:
+			backoff = quotaRefreshBackoff429
+		case http.StatusForbidden:
+			backoff = quotaRefreshBackoffAuth
+		}
+	}
+	if backoff <= 0 {
+		return
+	}
+	s.quotaRefreshMu.Lock()
+	defer s.quotaRefreshMu.Unlock()
+	if s.quotaRefreshBackoffUntil == nil {
+		s.quotaRefreshBackoffUntil = make(map[int64]time.Time)
+	}
+	s.quotaRefreshBackoffUntil[account.ID] = now.Add(backoff)
+}
+
+func (s *TokenRefreshService) waitQuotaRefreshTurn(ctx context.Context, proxyID *int64, lastProxyHit map[int64]time.Time) bool {
+	delay := time.Duration(0)
+	if quotaRefreshMaxJitter > 0 {
+		minJ := quotaRefreshMinJitter
+		if minJ < 0 {
+			minJ = 0
+		}
+		if quotaRefreshMaxJitter > minJ {
+			delay = minJ + time.Duration(rand.Int64N(int64(quotaRefreshMaxJitter-minJ)))
+		} else {
+			delay = minJ
+		}
+	}
+	proxyKey := int64(0)
+	if proxyID != nil {
+		proxyKey = *proxyID
+	}
+	if prev, ok := lastProxyHit[proxyKey]; ok && quotaRefreshPerProxyCooldown > 0 {
+		if wait := quotaRefreshPerProxyCooldown - time.Since(prev); wait > delay {
+			delay = wait
+		}
+	}
+	if delay <= 0 {
+		return true
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
+	case <-s.stopCh:
+		return false
 	}
 }
 
@@ -493,9 +680,35 @@ var errRefreshSkipped = fmt.Errorf("refresh skipped")
 // isNonRetryableRefreshError 判断是否为不可重试的刷新错误
 // 这些错误通常表示凭证已失效或配置确实缺失，需要用户重新授权
 // 注意：missing_project_id 错误只在真正缺失（从未获取过）时返回，临时获取失败不会返回此错误
+var refreshUnauthorizedStatusPattern = regexp.MustCompile(`(?i)(?:^|[\s(:])(?:status(?:\s+code)?[\s:=]+|http[\s/]+)401\b`)
+
+// IsUnauthorizedRefreshError reports whether an OAuth token refresh error
+// represents an HTTP 401 unauthorized response (typed or formatted status text).
+func IsUnauthorizedRefreshError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if infraerrors.IsUnauthorized(err) {
+		return true
+	}
+
+	header := err.Error()
+	if idx := strings.Index(strings.ToLower(header), ", body:"); idx >= 0 {
+		header = header[:idx]
+	} else if idx := strings.Index(header, " (HTTP "); idx >= 0 {
+		if closeIdx := strings.Index(header[idx:], ")"); closeIdx >= 0 {
+			header = header[:idx+closeIdx+1]
+		}
+	}
+	return refreshUnauthorizedStatusPattern.MatchString(header)
+}
+
 func isNonRetryableRefreshError(err error) bool {
 	if err == nil {
 		return false
+	}
+	if IsUnauthorizedRefreshError(err) {
+		return true
 	}
 	msg := strings.ToLower(err.Error())
 	nonRetryable := []string{
@@ -537,11 +750,13 @@ func (s *TokenRefreshService) ensureOpenAIPrivacy(ctx context.Context, account *
 		return
 	}
 
-	var proxyURL string
-	if account.ProxyID != nil && s.proxyRepo != nil {
-		if p, err := s.proxyRepo.GetByID(ctx, *account.ProxyID); err == nil && p != nil {
-			proxyURL = p.URL()
-		}
+	proxyURL, err := resolveRequiredProxyURL(ctx, account, s.proxyRepo)
+	if err != nil {
+		slog.Warn("token_refresh.openai_privacy_proxy_unavailable",
+			"account_id", account.ID,
+			"error", err,
+		)
+		return
 	}
 
 	mode := disableOpenAITraining(ctx, s.privacyClientFactory, token, proxyURL)
@@ -582,11 +797,13 @@ func (s *TokenRefreshService) ensureAntigravityPrivacy(ctx context.Context, acco
 
 	projectID, _ := account.Credentials["project_id"].(string)
 
-	var proxyURL string
-	if account.ProxyID != nil && s.proxyRepo != nil {
-		if p, err := s.proxyRepo.GetByID(ctx, *account.ProxyID); err == nil && p != nil {
-			proxyURL = p.URL()
-		}
+	proxyURL, err := resolveRequiredProxyURL(ctx, account, s.proxyRepo)
+	if err != nil {
+		slog.Warn("token_refresh.antigravity_privacy_proxy_unavailable",
+			"account_id", account.ID,
+			"error", err,
+		)
+		return
 	}
 
 	mode := setAntigravityPrivacy(ctx, token, projectID, proxyURL)
