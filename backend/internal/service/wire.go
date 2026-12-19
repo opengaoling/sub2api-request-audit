@@ -108,6 +108,21 @@ func ProvideTokenRefreshService(
 	return svc
 }
 
+// ProvideAccountMergeService creates AccountMergeService if accountRepo
+// implements AccountMergeRepository.
+func ProvideAccountMergeService(
+	accountRepo AccountRepository,
+	settingRepo SettingRepository,
+	leaderLocks LeaderLockCache,
+	tokenCacheInvalidator TokenCacheInvalidator,
+) *AccountMergeService {
+	mergeRepo, ok := accountRepo.(AccountMergeRepository)
+	if !ok {
+		return nil
+	}
+	return NewAccountMergeService(mergeRepo, settingRepo, leaderLocks, tokenCacheInvalidator)
+}
+
 // ProvideClaudeTokenProvider creates ClaudeTokenProvider with OAuthRefreshAPI injection
 func ProvideClaudeTokenProvider(
 	accountRepo AccountRepository,

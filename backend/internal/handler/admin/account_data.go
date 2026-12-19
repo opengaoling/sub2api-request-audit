@@ -75,6 +75,7 @@ type DataImportResult struct {
 	ProxyReused    int               `json:"proxy_reused"`
 	ProxyFailed    int               `json:"proxy_failed"`
 	AccountCreated int               `json:"account_created"`
+	AccountUpdated int               `json:"account_updated"`
 	AccountFailed  int               `json:"account_failed"`
 	Errors         []DataImportError `json:"errors,omitempty"`
 }
@@ -373,6 +374,13 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 	// 收集需要异步设置隐私的 Antigravity OAuth 账号
 	var privacyAccounts []*service.Account
 
+	existingOAuthAccounts, listErr := h.listAllOAuthAccountsForMerge(ctx)
+	if listErr != nil {
+		return result, listErr
+	}
+	mergeIndex := newAccountMergeIndex(existingOAuthAccounts)
+	now := time.Now()
+
 	for i := range dataPayload.Accounts {
 		item := dataPayload.Accounts[i]
 		if err := validateDataAccount(item); err != nil {
@@ -409,6 +417,63 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 			credentials = service.NormalizeImportedOpenAIOAuthModelWhitelist(item.Credentials, item.Extra, true)
 		}
 
+		incoming := service.Account{
+			Name:        item.Name,
+			Notes:       item.Notes,
+			Platform:    item.Platform,
+			Type:        item.Type,
+			Credentials: credentials,
+			Extra:       item.Extra,
+			ProxyID:     proxyID,
+			Status:      service.StatusActive,
+			Schedulable: true,
+		}
+
+		if existing := mergeIndex.FindMatch(&incoming); existing != nil {
+			merged, incomingWins := service.MergeIncomingAccount(existing, &incoming, now)
+			updateInput := &service.UpdateAccountInput{
+				Credentials:        merged.Credentials,
+				Extra:              merged.Extra,
+				Notes:              merged.Notes,
+				ProxyID:            merged.ProxyID,
+				ExpiresAt:          item.ExpiresAt,
+				AutoPauseOnExpired: item.AutoPauseOnExpired,
+			}
+			if !incomingWins {
+				// Keep existing expiry when the existing token remains fresher/more usable.
+				updateInput.ExpiresAt = nil
+				updateInput.AutoPauseOnExpired = nil
+			}
+			updated, updateErr := h.adminService.UpdateAccount(ctx, existing.ID, updateInput)
+			if updateErr != nil {
+				result.AccountFailed++
+				result.Errors = append(result.Errors, DataImportError{
+					Kind:    "account",
+					Name:    item.Name,
+					Message: updateErr.Error(),
+				})
+				continue
+			}
+			if incomingWins && existing.Status != service.StatusActive && merged.Status == service.StatusActive {
+				if cleared, clearErr := h.adminService.ClearAccountError(ctx, existing.ID); clearErr == nil && cleared != nil {
+					updated = cleared
+				}
+				if enabled, enableErr := h.adminService.SetAccountSchedulable(ctx, existing.ID, true); enableErr == nil && enabled != nil {
+					updated = enabled
+				}
+			}
+			if h.tokenCacheInvalidator != nil && updated != nil {
+				_ = h.tokenCacheInvalidator.InvalidateToken(ctx, updated)
+			}
+			if updated != nil && updated.Platform != "" {
+				mergeIndex.Upsert(*updated)
+			} else {
+				mergeIndex.Upsert(*merged)
+			}
+			result.AccountUpdated++
+			continue
+		}
+
 		accountInput := &service.CreateAccountInput{
 			Name:                 item.Name,
 			Notes:                item.Notes,
@@ -436,6 +501,12 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 			})
 			continue
 		}
+		indexed := incoming
+		indexed.ID = created.ID
+		if created.Platform != "" && len(created.Credentials) > 0 {
+			indexed = *created
+		}
+		mergeIndex.Upsert(indexed)
 		// 收集 Antigravity OAuth 账号，稍后异步设置隐私
 		if created.Platform == service.PlatformAntigravity && created.Type == service.AccountTypeOAuth {
 			privacyAccounts = append(privacyAccounts, created)
@@ -758,4 +829,77 @@ func normalizeProxyStatus(status string) string {
 	default:
 		return normalized
 	}
+}
+
+func (h *AccountHandler) listAllOAuthAccountsForMerge(ctx context.Context) ([]service.Account, error) {
+	out := make([]service.Account, 0)
+	for _, platform := range []string{service.PlatformOpenAI, service.PlatformAnthropic} {
+		accounts, err := h.listAccountsFiltered(ctx, platform, service.AccountTypeOAuth, "", "", 0, "", "", "id", "asc")
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, accounts...)
+	}
+	return out, nil
+}
+
+type accountMergeIndex struct {
+	byKey map[string][]service.Account
+}
+
+func newAccountMergeIndex(accounts []service.Account) *accountMergeIndex {
+	idx := &accountMergeIndex{byKey: make(map[string][]service.Account)}
+	for _, acc := range accounts {
+		idx.Upsert(acc)
+	}
+	return idx
+}
+
+func (i *accountMergeIndex) Upsert(acc service.Account) {
+	if i == nil {
+		return
+	}
+	ident := service.ExtractAccountMergeIdentity(&acc)
+	if ident.PrimaryKey == "" {
+		return
+	}
+	// Remove previous copy of this account ID if present across buckets.
+	for k, list := range i.byKey {
+		kept := list[:0]
+		for _, item := range list {
+			if item.ID != acc.ID {
+				kept = append(kept, item)
+			}
+		}
+		if len(kept) == 0 {
+			delete(i.byKey, k)
+		} else {
+			i.byKey[k] = kept
+		}
+	}
+	i.byKey[ident.PrimaryKey] = append(i.byKey[ident.PrimaryKey], acc)
+}
+
+func (i *accountMergeIndex) FindMatch(incoming *service.Account) *service.Account {
+	if i == nil || incoming == nil {
+		return nil
+	}
+	ident := service.ExtractAccountMergeIdentity(incoming)
+	if ident.PrimaryKey == "" {
+		return nil
+	}
+	candidates := i.byKey[ident.PrimaryKey]
+	var best *service.Account
+	for idx := range candidates {
+		cand := &candidates[idx]
+		candIdent := service.ExtractAccountMergeIdentity(cand)
+		if service.AccountMergeConflicts(candIdent, ident) {
+			continue
+		}
+		if best == nil || cand.ID < best.ID {
+			copyCand := *cand
+			best = &copyCand
+		}
+	}
+	return best
 }

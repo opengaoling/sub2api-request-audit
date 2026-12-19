@@ -154,6 +154,14 @@ func runMainServer() {
 	}
 	defer app.Cleanup()
 
+	if app.AccountMergeService != nil {
+		mergeCtx, mergeCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		if _, err := app.AccountMergeService.RunOnceForVersion(mergeCtx, Version); err != nil {
+			log.Printf("WARNING: automatic account merge for version %s failed: %v", Version, err)
+		}
+		mergeCancel()
+	}
+
 	// 启动服务器
 	go func() {
 		if err := app.Server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

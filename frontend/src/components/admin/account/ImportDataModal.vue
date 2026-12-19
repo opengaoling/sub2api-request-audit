@@ -177,10 +177,14 @@ const handleImport = async () => {
       skip_default_group_bind: true
     })
 
-    result.value = res
+    result.value = {
+      ...res,
+      account_updated: res.account_updated ?? 0
+    }
 
     const msgParams: Record<string, unknown> = {
       account_created: res.account_created,
+      account_updated: res.account_updated ?? 0,
       account_failed: res.account_failed,
       proxy_created: res.proxy_created,
       proxy_reused: res.proxy_reused,

@@ -270,6 +270,29 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 				mergedExtra,
 				false,
 			)
+			incomingCandidate := service.Account{
+				Platform:    service.PlatformOpenAI,
+				Type:        service.AccountTypeOAuth,
+				Credentials: mergedCredentials,
+				Extra:       mergedExtra,
+				Status:      service.StatusActive,
+				Schedulable: true,
+			}
+			now := time.Now()
+			existingScore := service.ScoreAccountToken(existing, now)
+			incomingScore := service.ScoreAccountToken(&incomingCandidate, now)
+			incomingWins := service.CompareAccountTokenScores(incomingScore, existingScore) >= 0
+			if !incomingWins {
+				merged, _ := service.MergeIncomingAccount(existing, &incomingCandidate, now)
+				mergedCredentials = service.NormalizeImportedOpenAIOAuthModelWhitelist(merged.Credentials, mergedExtra, false)
+				effectiveExpiresAt = nil
+				autoPauseOnExpired = nil
+				result.Warnings = append(result.Warnings, CodexSessionImportMessage{
+					Index:   entry.Index,
+					Name:    accountName,
+					Message: "已有账号 token 更可用，已保留可用 token 并仅合并元数据",
+				})
+			}
 			updateInput := &service.UpdateAccountInput{
 				Credentials:        mergedCredentials,
 				Extra:              mergedExtra,
@@ -303,6 +326,14 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 					Message: updateErr.Error(),
 				})
 				continue
+			}
+			if incomingWins && existing.Status != service.StatusActive {
+				if cleared, clearErr := h.adminService.ClearAccountError(ctx, existing.ID); clearErr == nil && cleared != nil {
+					updated = cleared
+				}
+				if enabled, enableErr := h.adminService.SetAccountSchedulable(ctx, existing.ID, true); enableErr == nil && enabled != nil {
+					updated = enabled
+				}
 			}
 			if h.tokenCacheInvalidator != nil && updated != nil {
 				_ = h.tokenCacheInvalidator.InvalidateToken(ctx, updated)
