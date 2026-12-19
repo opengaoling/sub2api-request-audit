@@ -68,6 +68,7 @@ type AccountMergeService struct {
 	settingRepo           SettingRepository
 	leaderLocks           LeaderLockCache
 	tokenCacheInvalidator TokenCacheInvalidator
+	tokenProber           AccountTokenProber
 }
 
 // NewAccountMergeService constructs an AccountMergeService.
@@ -83,6 +84,14 @@ func NewAccountMergeService(
 		leaderLocks:           leaderLocks,
 		tokenCacheInvalidator: tokenCacheInvalidator,
 	}
+}
+
+// SetTokenProber attaches an optional live usage-API + RT-refresh prober.
+func (s *AccountMergeService) SetTokenProber(prober AccountTokenProber) {
+	if s == nil {
+		return
+	}
+	s.tokenProber = prober
 }
 
 // RunOnceForVersion executes a duplicate-account merge once per image version.
@@ -176,7 +185,7 @@ func (s *AccountMergeService) MergeAllDuplicates(ctx context.Context) (*AccountM
 	groups := GroupDuplicateAccounts(accounts)
 	now := time.Now()
 	for _, group := range groups {
-		keeper, loserIDs, merged := BuildMergedAccount(group, now)
+		keeper, loserIDs, merged := BuildMergedAccountWithProbe(ctx, s.tokenProber, group, now)
 		if keeper == nil || len(loserIDs) == 0 || merged == nil {
 			continue
 		}
@@ -420,6 +429,13 @@ func CompareAccountTokenScores(a, b AccountTokenScore) int {
 // BuildMergedAccount selects keeper (lowest ID to keep historical references
 // stable) and copies the highest-scoring token bundle and merged metadata onto it.
 func BuildMergedAccount(group []Account, now time.Time) (keeper *Account, loserIDs []int64, merged *Account) {
+	return BuildMergedAccountWithProbe(context.Background(), nil, group, now)
+}
+
+// BuildMergedAccountWithProbe ranks candidates by local score, optionally probes
+// them via usage API (with RT refresh on 401), short-circuiting on the first
+// confirmed usable token.
+func BuildMergedAccountWithProbe(ctx context.Context, prober AccountTokenProber, group []Account, now time.Time) (keeper *Account, loserIDs []int64, merged *Account) {
 	if len(group) < 2 {
 		return nil, nil, nil
 	}
@@ -436,23 +452,27 @@ func BuildMergedAccount(group []Account, now time.Time) (keeper *Account, loserI
 		loserIDs = append(loserIDs, sorted[i].ID)
 	}
 
-	bestIdx := 0
-	bestScore := ScoreAccountToken(&sorted[0], now)
-	for i := 1; i < len(sorted); i++ {
-		sc := ScoreAccountToken(&sorted[i], now)
-		if CompareAccountTokenScores(sc, bestScore) > 0 {
-			bestIdx = i
-			bestScore = sc
-		}
+	winner, allUnauthorized, lastAuthErr := selectWinningAccountCandidate(ctx, prober, sorted, now)
+	if winner == nil {
+		return nil, nil, nil
 	}
-	winner := &sorted[bestIdx]
 
 	mergedCopy := *keeper
 	mergedCopy.Credentials = mergeAccountCredentialsBundle(winner, sorted, now)
 	mergedCopy.Extra = mergeAccountExtraBundle(winner, sorted)
-	mergedCopy.Status = winner.Status
-	mergedCopy.Schedulable = winner.Schedulable
-	mergedCopy.ErrorMessage = winner.ErrorMessage
+	if allUnauthorized {
+		mergedCopy.Status = StatusError
+		mergedCopy.Schedulable = false
+		if lastAuthErr != nil {
+			mergedCopy.ErrorMessage = fmt.Sprintf("Token unusable after usage probe and refresh: %v", lastAuthErr)
+		} else {
+			mergedCopy.ErrorMessage = "Token unusable after usage probe and refresh (401)"
+		}
+	} else {
+		mergedCopy.Status = winner.Status
+		mergedCopy.Schedulable = winner.Schedulable
+		mergedCopy.ErrorMessage = winner.ErrorMessage
+	}
 	mergedCopy.RateLimitedAt = winner.RateLimitedAt
 	mergedCopy.RateLimitResetAt = winner.RateLimitResetAt
 	mergedCopy.OverloadUntil = winner.OverloadUntil
@@ -496,10 +516,80 @@ func BuildMergedAccount(group []Account, now time.Time) (keeper *Account, loserI
 	return keeper, loserIDs, &mergedCopy
 }
 
+func selectWinningAccountCandidate(ctx context.Context, prober AccountTokenProber, candidates []Account, now time.Time) (*Account, bool, error) {
+	if len(candidates) == 0 {
+		return nil, false, nil
+	}
+	order := make([]int, len(candidates))
+	for i := range order {
+		order[i] = i
+	}
+	sort.Slice(order, func(i, j int) bool {
+		si := ScoreAccountToken(&candidates[order[i]], now)
+		sj := ScoreAccountToken(&candidates[order[j]], now)
+		return CompareAccountTokenScores(si, sj) > 0
+	})
+
+	if prober == nil {
+		best := candidates[order[0]]
+		return &best, false, nil
+	}
+
+	lastProxyHit := make(map[int64]time.Time, len(candidates))
+	var firstInconclusive *Account
+	unauthorizedCount := 0
+	var lastAuthErr error
+
+	for _, idx := range order {
+		cand := candidates[idx]
+		if !waitMergeProbeTurn(ctx, cand.ProxyID, lastProxyHit) {
+			break
+		}
+		proxyKey := int64(0)
+		if cand.ProxyID != nil {
+			proxyKey = *cand.ProxyID
+		}
+		lastProxyHit[proxyKey] = time.Now()
+
+		res := prober.ProbeOrRefresh(ctx, &cand)
+		switch res.Outcome {
+		case TokenProbeUsable:
+			if res.Account != nil {
+				cp := *res.Account
+				return &cp, false, nil
+			}
+			cp := cand
+			return &cp, false, nil
+		case TokenProbeUnauthorized:
+			unauthorizedCount++
+			if res.Err != nil {
+				lastAuthErr = res.Err
+			}
+		default:
+			if firstInconclusive == nil {
+				cp := cand
+				firstInconclusive = &cp
+			}
+		}
+	}
+
+	if firstInconclusive != nil {
+		return firstInconclusive, false, nil
+	}
+	best := candidates[order[0]]
+	return &best, unauthorizedCount == len(candidates), lastAuthErr
+}
+
 // MergeIncomingAccount merges an incoming imported account with an existing
 // account, returning the merged account and whether the incoming token replaced
 // the existing token bundle.
 func MergeIncomingAccount(existing, incoming *Account, now time.Time) (*Account, bool) {
+	return MergeIncomingAccountWithProbe(context.Background(), nil, existing, incoming, now)
+}
+
+// MergeIncomingAccountWithProbe performs MergeIncomingAccount using an optional
+// live usage-API + RT-refresh prober to pick a verified usable token.
+func MergeIncomingAccountWithProbe(ctx context.Context, prober AccountTokenProber, existing, incoming *Account, now time.Time) (*Account, bool) {
 	if existing == nil {
 		return incoming, true
 	}
@@ -516,11 +606,91 @@ func MergeIncomingAccount(existing, incoming *Account, now time.Time) (*Account,
 	incomingScore := ScoreAccountToken(&incomingCandidate, now)
 
 	// Prefer the incoming token on tie (newer import wins when both are equally usable).
-	incomingWins := CompareAccountTokenScores(incomingScore, existingScore) >= 0
+	preferIncoming := CompareAccountTokenScores(incomingScore, existingScore) >= 0
 
 	winner := existing
 	other := &incomingCandidate
-	if incomingWins {
+	incomingWins := preferIncoming
+	allUnauthorized := false
+	var lastAuthErr error
+
+	if prober != nil {
+		first, second := &incomingCandidate, existing
+		firstIsIncoming := true
+		if !preferIncoming {
+			first, second = existing, &incomingCandidate
+			firstIsIncoming = false
+		}
+		lastProxyHit := make(map[int64]time.Time, 2)
+		var chosen *Account
+		chosenIsIncoming := firstIsIncoming
+		var firstInconclusive *Account
+		firstInconclusiveIsIncoming := firstIsIncoming
+		unauthorizedCount := 0
+
+		for _, item := range []struct {
+			acc        *Account
+			isIncoming bool
+		}{
+			{acc: first, isIncoming: firstIsIncoming},
+			{acc: second, isIncoming: !firstIsIncoming},
+		} {
+			if !waitMergeProbeTurn(ctx, item.acc.ProxyID, lastProxyHit) {
+				break
+			}
+			proxyKey := int64(0)
+			if item.acc.ProxyID != nil {
+				proxyKey = *item.acc.ProxyID
+			}
+			lastProxyHit[proxyKey] = time.Now()
+			res := prober.ProbeOrRefresh(ctx, item.acc)
+			if res.Outcome == TokenProbeUsable {
+				if res.Account != nil {
+					chosen = res.Account
+				} else {
+					chosen = item.acc
+				}
+				chosenIsIncoming = item.isIncoming
+				if res.Refreshed {
+					// Refreshed token must replace stored credentials even if it originated from existing.
+					chosenIsIncoming = true
+				}
+				break
+			}
+			if res.Outcome == TokenProbeUnauthorized {
+				unauthorizedCount++
+				if res.Err != nil {
+					lastAuthErr = res.Err
+				}
+			} else if firstInconclusive == nil {
+				firstInconclusive = item.acc
+				firstInconclusiveIsIncoming = item.isIncoming
+			}
+		}
+
+		if chosen != nil {
+			winner = chosen
+			incomingWins = chosenIsIncoming
+			if chosenIsIncoming {
+				other = existing
+			} else {
+				other = &incomingCandidate
+			}
+		} else if firstInconclusive != nil {
+			winner = firstInconclusive
+			incomingWins = firstInconclusiveIsIncoming
+			if incomingWins {
+				other = existing
+			} else {
+				other = &incomingCandidate
+			}
+		} else if unauthorizedCount == 2 {
+			allUnauthorized = true
+			winner = first
+			incomingWins = firstIsIncoming
+			other = second
+		}
+	} else if preferIncoming {
 		winner = &incomingCandidate
 		other = existing
 	}
@@ -529,9 +699,20 @@ func MergeIncomingAccount(existing, incoming *Account, now time.Time) (*Account,
 	merged.Credentials = mergeAccountCredentialsBundle(winner, []Account{*winner, *other}, now)
 	merged.Extra = mergeAccountExtraBundle(winner, []Account{*winner, *other})
 
-	if incomingWins {
-		merged.Status = incomingCandidate.Status
-		merged.Schedulable = incomingCandidate.Schedulable
+	if allUnauthorized {
+		merged.Status = StatusError
+		merged.Schedulable = false
+		if lastAuthErr != nil {
+			merged.ErrorMessage = fmt.Sprintf("Token unusable after usage probe and refresh: %v", lastAuthErr)
+		} else {
+			merged.ErrorMessage = "Token unusable after usage probe and refresh (401)"
+		}
+	} else if incomingWins {
+		merged.Status = winner.Status
+		if merged.Status == "" {
+			merged.Status = StatusActive
+		}
+		merged.Schedulable = winner.Schedulable
 		merged.ErrorMessage = ""
 		merged.RateLimitedAt = nil
 		merged.RateLimitResetAt = nil

@@ -430,7 +430,7 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 		}
 
 		if existing := mergeIndex.FindMatch(&incoming); existing != nil {
-			merged, incomingWins := service.MergeIncomingAccount(existing, &incoming, now)
+			merged, incomingWins := service.MergeIncomingAccountWithProbe(ctx, h.tokenProber, existing, &incoming, now)
 			updateInput := &service.UpdateAccountInput{
 				Credentials:        merged.Credentials,
 				Extra:              merged.Extra,
@@ -438,6 +438,9 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 				ProxyID:            merged.ProxyID,
 				ExpiresAt:          item.ExpiresAt,
 				AutoPauseOnExpired: item.AutoPauseOnExpired,
+			}
+			if merged.Status == service.StatusError {
+				updateInput.Status = service.StatusError
 			}
 			if !incomingWins {
 				// Keep existing expiry when the existing token remains fresher/more usable.
@@ -454,7 +457,11 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 				})
 				continue
 			}
-			if incomingWins && existing.Status != service.StatusActive && merged.Status == service.StatusActive {
+			if merged.Status == service.StatusError {
+				if err := h.adminService.SetAccountError(ctx, existing.ID, merged.ErrorMessage); err != nil {
+					slog.Warn("import_data.set_unusable_account_error_failed", "account_id", existing.ID, "error", err)
+				}
+			} else if incomingWins && existing.Status != service.StatusActive && merged.Status == service.StatusActive {
 				if cleared, clearErr := h.adminService.ClearAccountError(ctx, existing.ID); clearErr == nil && cleared != nil {
 					updated = cleared
 				}

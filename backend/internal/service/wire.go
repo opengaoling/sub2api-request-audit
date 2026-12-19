@@ -115,12 +115,15 @@ func ProvideAccountMergeService(
 	settingRepo SettingRepository,
 	leaderLocks LeaderLockCache,
 	tokenCacheInvalidator TokenCacheInvalidator,
+	tokenProber AccountTokenProber,
 ) *AccountMergeService {
 	mergeRepo, ok := accountRepo.(AccountMergeRepository)
 	if !ok {
 		return nil
 	}
-	return NewAccountMergeService(mergeRepo, settingRepo, leaderLocks, tokenCacheInvalidator)
+	svc := NewAccountMergeService(mergeRepo, settingRepo, leaderLocks, tokenCacheInvalidator)
+	svc.SetTokenProber(tokenProber)
+	return svc
 }
 
 // ProvideClaudeTokenProvider creates ClaudeTokenProvider with OAuthRefreshAPI injection

@@ -277,7 +277,9 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	paymentOrderExpiryService := service.ProvidePaymentOrderExpiryService(paymentService, leaderLockCache, db)
 	channelMonitorRunner := service.ProvideChannelMonitorRunner(channelMonitorService, settingService)
 	userPlatformQuotaUsageFlusher := service.ProvideUserPlatformQuotaUsageFlusher(configConfig, billingCache, serviceUserPlatformQuotaRepository, timingWheelService)
-	accountMergeService := service.ProvideAccountMergeService(accountRepository, settingRepository, leaderLockCache, compositeTokenCacheInvalidator)
+	accountTokenProber := service.NewDefaultAccountTokenProber(proxyRepository, privacyClientFactory, openAIOAuthService, oAuthService, claudeUsageFetcher, identityCache, tlsFingerprintProfileService)
+	accountHandler.SetTokenProber(accountTokenProber)
+	accountMergeService := service.ProvideAccountMergeService(accountRepository, settingRepository, leaderLockCache, compositeTokenCacheInvalidator, accountTokenProber)
 	v := provideCleanup(client, redisClient, opsMetricsCollector, opsAggregationService, opsAlertEvaluatorService, opsCleanupService, opsScheduledReportService, opsSystemLogSink, schedulerSnapshotService, tokenRefreshService, accountExpiryService, proxyExpiryService, subscriptionExpiryService, usageCleanupService, idempotencyCleanupService, pricingService, emailQueueService, billingCacheService, usageRecordWorkerPool, subscriptionService, oAuthService, openAIOAuthService, geminiOAuthService, antigravityOAuthService, openAIGatewayService, scheduledTestRunnerService, backupService, paymentOrderExpiryService, channelMonitorRunner, userPlatformQuotaUsageFlusher)
 	application := &Application{
 		Server:              httpServer,

@@ -59,6 +59,16 @@ type AccountHandler struct {
 	sessionLimitCache       service.SessionLimitCache
 	rpmCache                service.RPMCache
 	tokenCacheInvalidator   service.TokenCacheInvalidator
+	tokenProber             service.AccountTokenProber
+}
+
+// SetTokenProber attaches an optional live usage-API + RT-refresh prober used
+// when merging duplicate accounts during import.
+func (h *AccountHandler) SetTokenProber(prober service.AccountTokenProber) {
+	if h == nil {
+		return
+	}
+	h.tokenProber = prober
 }
 
 // NewAccountHandler creates a new admin account handler

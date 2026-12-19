@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -279,12 +280,9 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 				Schedulable: true,
 			}
 			now := time.Now()
-			existingScore := service.ScoreAccountToken(existing, now)
-			incomingScore := service.ScoreAccountToken(&incomingCandidate, now)
-			incomingWins := service.CompareAccountTokenScores(incomingScore, existingScore) >= 0
+			merged, incomingWins := service.MergeIncomingAccountWithProbe(ctx, h.tokenProber, existing, &incomingCandidate, now)
+			mergedCredentials = service.NormalizeImportedOpenAIOAuthModelWhitelist(merged.Credentials, mergedExtra, false)
 			if !incomingWins {
-				merged, _ := service.MergeIncomingAccount(existing, &incomingCandidate, now)
-				mergedCredentials = service.NormalizeImportedOpenAIOAuthModelWhitelist(merged.Credentials, mergedExtra, false)
 				effectiveExpiresAt = nil
 				autoPauseOnExpired = nil
 				result.Warnings = append(result.Warnings, CodexSessionImportMessage{
@@ -302,6 +300,9 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 				LoadFactor:         req.LoadFactor,
 				ExpiresAt:          effectiveExpiresAt,
 				AutoPauseOnExpired: autoPauseOnExpired,
+			}
+			if merged.Status == service.StatusError {
+				updateInput.Status = service.StatusError
 			}
 			if req.ProxyID != nil {
 				updateInput.ProxyID = req.ProxyID
@@ -327,7 +328,11 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 				})
 				continue
 			}
-			if incomingWins && existing.Status != service.StatusActive {
+			if merged.Status == service.StatusError {
+				if err := h.adminService.SetAccountError(ctx, existing.ID, merged.ErrorMessage); err != nil {
+					slog.Warn("codex_import.set_unusable_account_error_failed", "account_id", existing.ID, "error", err)
+				}
+			} else if incomingWins && existing.Status != service.StatusActive && merged.Status == service.StatusActive {
 				if cleared, clearErr := h.adminService.ClearAccountError(ctx, existing.ID); clearErr == nil && cleared != nil {
 					updated = cleared
 				}

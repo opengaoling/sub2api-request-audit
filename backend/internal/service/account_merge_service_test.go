@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -222,4 +223,115 @@ func TestAccountMergeService_RunOnceForVersion(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, res3.Skipped)
 	require.Equal(t, "0.2.22", settings.values[accountAutoMergeSettingKey])
+}
+
+type accountTokenProberStub struct {
+	results map[int64]AccountTokenProbeResult
+	calls   []int64
+}
+
+func (p *accountTokenProberStub) ProbeOrRefresh(_ context.Context, account *Account) AccountTokenProbeResult {
+	p.calls = append(p.calls, account.ID)
+	if res, ok := p.results[account.ID]; ok {
+		return res
+	}
+	return AccountTokenProbeResult{Outcome: TokenProbeInconclusive, Account: account}
+}
+
+func TestBuildMergedAccountWithProbe_Skips401AndKeepsUsableOrRefreshed(t *testing.T) {
+	now := time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)
+	acctA := Account{
+		ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth,
+		Status: StatusActive, Schedulable: true,
+		Credentials: map[string]any{
+			"chatgpt_account_id": "acct-probe",
+			"access_token":       "at-a",
+			"expires_at":         now.Add(2 * time.Hour).Format(time.RFC3339),
+		},
+	}
+	acctB := Account{
+		ID: 2, Platform: PlatformOpenAI, Type: AccountTypeOAuth,
+		Status: StatusActive, Schedulable: true,
+		Credentials: map[string]any{
+			"chatgpt_account_id": "acct-probe",
+			"access_token":       "at-b",
+			"expires_at":         now.Add(time.Hour).Format(time.RFC3339),
+		},
+	}
+
+	// Higher-scored A returns 401 -> falls through to B which returns 200.
+	prober := &accountTokenProberStub{
+		results: map[int64]AccountTokenProbeResult{
+			1: {Outcome: TokenProbeUnauthorized, Account: &acctA, Err: errors.New("status 401")},
+			2: {Outcome: TokenProbeUsable, Account: &acctB},
+		},
+	}
+	_, _, merged := BuildMergedAccountWithProbe(context.Background(), prober, []Account{acctA, acctB}, now)
+	require.Equal(t, []int64{1, 2}, prober.calls)
+	require.Equal(t, "at-b", merged.Credentials["access_token"])
+	require.Equal(t, StatusActive, merged.Status)
+
+	// A refreshed via RT -> short-circuits without probing B.
+	refreshedA := acctA
+	refreshedA.Credentials = map[string]any{"chatgpt_account_id": "acct-probe", "access_token": "at-a-refreshed"}
+	proberRefreshed := &accountTokenProberStub{
+		results: map[int64]AccountTokenProbeResult{
+			1: {Outcome: TokenProbeUsable, Account: &refreshedA, Refreshed: true},
+			2: {Outcome: TokenProbeUsable, Account: &acctB},
+		},
+	}
+	_, _, merged = BuildMergedAccountWithProbe(context.Background(), proberRefreshed, []Account{acctA, acctB}, now)
+	require.Equal(t, []int64{1}, proberRefreshed.calls)
+	require.Equal(t, "at-a-refreshed", merged.Credentials["access_token"])
+
+	// All return 401 -> merged account marked error and unschedulable.
+	proberAllDead := &accountTokenProberStub{
+		results: map[int64]AccountTokenProbeResult{
+			1: {Outcome: TokenProbeUnauthorized, Account: &acctA, Err: errors.New("status 401")},
+			2: {Outcome: TokenProbeUnauthorized, Account: &acctB, Err: errors.New("status 401")},
+		},
+	}
+	_, _, merged = BuildMergedAccountWithProbe(context.Background(), proberAllDead, []Account{acctA, acctB}, now)
+	require.Equal(t, StatusError, merged.Status)
+	require.False(t, merged.Schedulable)
+}
+
+func TestMergeIncomingAccountWithProbe_PersistsExistingRefreshedToken(t *testing.T) {
+	now := time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)
+	existing := &Account{
+		ID: 10, Platform: PlatformAnthropic, Type: AccountTypeOAuth,
+		Status: StatusActive, Schedulable: true,
+		Credentials: map[string]any{
+			"account_uuid":  "anth-1",
+			"access_token":  "old-at",
+			"refresh_token": "good-rt",
+			"expires_at":    now.Add(2 * time.Hour).Format(time.RFC3339),
+		},
+	}
+	incoming := &Account{
+		ID: 0, Platform: PlatformAnthropic, Type: AccountTypeOAuth,
+		Status: StatusActive, Schedulable: true,
+		Credentials: map[string]any{
+			"account_uuid": "anth-1",
+			"access_token": "bad-at",
+			"expires_at":   now.Add(time.Hour).Format(time.RFC3339),
+		},
+	}
+	refreshedExisting := *existing
+	refreshedExisting.Credentials = map[string]any{
+		"account_uuid":  "anth-1",
+		"access_token":  "refreshed-at",
+		"refresh_token": "new-rt",
+	}
+	prober := &accountTokenProberStub{
+		results: map[int64]AccountTokenProbeResult{
+			10: {Outcome: TokenProbeUsable, Account: &refreshedExisting, Refreshed: true},
+			0:  {Outcome: TokenProbeUnauthorized, Account: incoming, Err: errors.New("status 401")},
+		},
+	}
+
+	merged, shouldPersist := MergeIncomingAccountWithProbe(context.Background(), prober, existing, incoming, now)
+	require.True(t, shouldPersist)
+	require.Equal(t, "refreshed-at", merged.Credentials["access_token"])
+	require.Equal(t, "new-rt", merged.Credentials["refresh_token"])
 }
