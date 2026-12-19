@@ -379,6 +379,7 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 		return result, listErr
 	}
 	mergeIndex := newAccountMergeIndex(existingOAuthAccounts)
+	usedFingerprints := buildUsedOpenAIFingerprints(existingOAuthAccounts)
 	now := time.Now()
 
 	for i := range dataPayload.Accounts {
@@ -431,6 +432,10 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 
 		if existing := mergeIndex.FindMatch(&incoming); existing != nil {
 			merged, incomingWins := service.MergeIncomingAccountWithProbe(ctx, h.tokenProber, existing, &incoming, now)
+			if strings.EqualFold(strings.TrimSpace(existing.Platform), service.PlatformOpenAI) &&
+				strings.EqualFold(strings.TrimSpace(existing.Type), service.AccountTypeOAuth) {
+				merged.Extra = sanitizeOpenAIFingerprintForAccount(existing.Extra, merged.Extra, existing.ID, usedFingerprints)
+			}
 			updateInput := &service.UpdateAccountInput{
 				Credentials:        merged.Credentials,
 				Extra:              merged.Extra,
@@ -474,11 +479,19 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 			}
 			if updated != nil && updated.Platform != "" {
 				mergeIndex.Upsert(*updated)
+				recordUsedOpenAIFingerprint(usedFingerprints, updated.ID, updated.Extra)
 			} else {
 				mergeIndex.Upsert(*merged)
+				recordUsedOpenAIFingerprint(usedFingerprints, existing.ID, merged.Extra)
 			}
 			result.AccountUpdated++
 			continue
+		}
+
+		extraForCreate := item.Extra
+		if strings.EqualFold(strings.TrimSpace(item.Platform), service.PlatformOpenAI) &&
+			strings.EqualFold(strings.TrimSpace(item.Type), service.AccountTypeOAuth) {
+			extraForCreate = sanitizeOpenAIFingerprintForAccount(nil, item.Extra, 0, usedFingerprints)
 		}
 
 		accountInput := &service.CreateAccountInput{
@@ -487,7 +500,7 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 			Platform:             item.Platform,
 			Type:                 item.Type,
 			Credentials:          credentials,
-			Extra:                item.Extra,
+			Extra:                extraForCreate,
 			ProxyID:              proxyID,
 			Concurrency:          item.Concurrency,
 			Priority:             item.Priority,
@@ -514,6 +527,7 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 			indexed = *created
 		}
 		mergeIndex.Upsert(indexed)
+		recordUsedOpenAIFingerprint(usedFingerprints, indexed.ID, indexed.Extra)
 		// 收集 Antigravity OAuth 账号，稍后异步设置隐私
 		if created.Platform == service.PlatformAntigravity && created.Type == service.AccountTypeOAuth {
 			privacyAccounts = append(privacyAccounts, created)
@@ -909,4 +923,66 @@ func (i *accountMergeIndex) FindMatch(incoming *service.Account) *service.Accoun
 		}
 	}
 	return best
+}
+
+func buildUsedOpenAIFingerprints(accounts []service.Account) map[string]int64 {
+	used := make(map[string]int64)
+	for i := range accounts {
+		acc := &accounts[i]
+		if !strings.EqualFold(strings.TrimSpace(acc.Platform), service.PlatformOpenAI) ||
+			!strings.EqualFold(strings.TrimSpace(acc.Type), service.AccountTypeOAuth) {
+			continue
+		}
+		recordUsedOpenAIFingerprint(used, acc.ID, acc.Extra)
+	}
+	return used
+}
+
+func recordUsedOpenAIFingerprint(used map[string]int64, accountID int64, extra map[string]any) {
+	if used == nil || accountID <= 0 || extra == nil {
+		return
+	}
+	fp := strings.TrimSpace(codexStringValue(extra[service.OpenAIFingerprintExtraKey]))
+	if fp == "" {
+		return
+	}
+	// Remove any previous fingerprint owned by this account before recording the latest one.
+	for k, owner := range used {
+		if owner == accountID && k != fp {
+			delete(used, k)
+		}
+	}
+	used[fp] = accountID
+}
+
+// sanitizeOpenAIFingerprintForAccount prevents violating PostgreSQL partial unique
+// index accounts_openai_oauth_fingerprint_unique_idx when importing or merging accounts.
+func sanitizeOpenAIFingerprintForAccount(existingExtra, incomingExtra map[string]any, accountID int64, used map[string]int64) map[string]any {
+	if incomingExtra == nil {
+		return nil
+	}
+	fp := strings.TrimSpace(codexStringValue(incomingExtra[service.OpenAIFingerprintExtraKey]))
+	if fp == "" {
+		return incomingExtra
+	}
+	ownerID, exists := used[fp]
+	if !exists || (accountID > 0 && ownerID == accountID) {
+		return incomingExtra
+	}
+	out := make(map[string]any, len(incomingExtra))
+	for k, v := range incomingExtra {
+		if k == service.OpenAIFingerprintExtraKey {
+			continue
+		}
+		out[k] = v
+	}
+	// Preserve existing account's own fingerprint if it had one that doesn't collide.
+	if existingExtra != nil {
+		if prevFP := strings.TrimSpace(codexStringValue(existingExtra[service.OpenAIFingerprintExtraKey])); prevFP != "" {
+			if prevOwner, ok := used[prevFP]; !ok || (accountID > 0 && prevOwner == accountID) {
+				out[service.OpenAIFingerprintExtraKey] = prevFP
+			}
+		}
+	}
+	return out
 }

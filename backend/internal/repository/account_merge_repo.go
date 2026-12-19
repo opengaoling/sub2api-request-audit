@@ -81,6 +81,11 @@ func (r *accountRepository) MergeDuplicateAccounts(ctx context.Context, keeperID
 		if _, err := txClient.ExecContext(ctx, "DELETE FROM scheduled_test_plans WHERE account_id = $1", loserID); err != nil {
 			return fmt.Errorf("delete loser scheduled_test_plans %d: %w", loserID, err)
 		}
+		// Release loser's unique openai_fingerprint_id before updating keeperID in case
+		// keeper adopts it (avoids accounts_openai_oauth_fingerprint_unique_idx conflict).
+		if _, err := txClient.ExecContext(ctx, "UPDATE accounts SET extra = extra - 'openai_fingerprint_id' WHERE id = $1 AND extra ? 'openai_fingerprint_id'", loserID); err != nil {
+			return fmt.Errorf("clear loser fingerprint %d: %w", loserID, err)
+		}
 		if hasSoraTable {
 			if _, err := txClient.ExecContext(
 				ctx,

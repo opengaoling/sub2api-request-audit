@@ -159,6 +159,7 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 		return result, err
 	}
 	index := buildCodexAccountIndex(existingAccounts)
+	usedFingerprints := buildUsedOpenAIFingerprints(existingAccounts)
 
 	updateExisting := true
 	if req.UpdateExisting != nil {
@@ -265,7 +266,7 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 				effectiveExpiresAt = nil
 				autoPauseOnExpired = nil
 			}
-			mergedExtra := mergeCodexImportMap(existing.Extra, extra)
+			mergedExtra := sanitizeOpenAIFingerprintForAccount(existing.Extra, mergeCodexImportMap(existing.Extra, extra), existing.ID, usedFingerprints)
 			mergedCredentials := service.NormalizeImportedOpenAIOAuthModelWhitelist(
 				mergeCodexImportCredentials(existing.Credentials, credentials, item),
 				mergedExtra,
@@ -348,6 +349,9 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 			if updated != nil {
 				accountID = updated.ID
 				index.Add(*updated)
+				recordUsedOpenAIFingerprint(usedFingerprints, updated.ID, updated.Extra)
+			} else {
+				recordUsedOpenAIFingerprint(usedFingerprints, existing.ID, mergedExtra)
 			}
 			result.Items = append(result.Items, CodexSessionImportItem{
 				Index:     entry.Index,
@@ -358,14 +362,15 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 			continue
 		}
 
-		credentials = service.NormalizeImportedOpenAIOAuthModelWhitelist(credentials, extra, false)
+		createExtra := sanitizeOpenAIFingerprintForAccount(nil, extra, 0, usedFingerprints)
+		credentials = service.NormalizeImportedOpenAIOAuthModelWhitelist(credentials, createExtra, false)
 		account, createErr := h.adminService.CreateAccount(ctx, &service.CreateAccountInput{
 			Name:                  accountName,
 			Notes:                 req.Notes,
 			Platform:              service.PlatformOpenAI,
 			Type:                  service.AccountTypeOAuth,
 			Credentials:           credentials,
-			Extra:                 extra,
+			Extra:                 createExtra,
 			ProxyID:               req.ProxyID,
 			Concurrency:           concurrency,
 			Priority:              priority,
@@ -394,6 +399,7 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 		}
 		if account != nil {
 			index.Add(*account)
+			recordUsedOpenAIFingerprint(usedFingerprints, account.ID, account.Extra)
 		}
 		result.Created++
 		accountID := int64(0)

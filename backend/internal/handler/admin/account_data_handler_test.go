@@ -321,3 +321,48 @@ func TestImportDataNormalizesOpenAIOAuthExplicitLegacyModelMapping(t *testing.T)
 	require.Equal(t, "gpt-5.6-sol", mapping["gpt-5.6-sol"])
 	require.Equal(t, "gpt-6.2-sol", mapping["claude-sonnet-4-6"])
 }
+
+func TestSanitizeOpenAIFingerprintForAccount_AvoidsUniqueConstraintConflict(t *testing.T) {
+	existingAccounts := []service.Account{
+		{
+			ID:       10,
+			Platform: service.PlatformOpenAI,
+			Type:     service.AccountTypeOAuth,
+			Extra:    map[string]any{service.OpenAIFingerprintExtraKey: "fp-10"},
+		},
+		{
+			ID:       20,
+			Platform: service.PlatformOpenAI,
+			Type:     service.AccountTypeOAuth,
+			Extra:    map[string]any{service.OpenAIFingerprintExtraKey: "fp-20"},
+		},
+	}
+	used := buildUsedOpenAIFingerprints(existingAccounts)
+
+	// New account importing an already-used fingerprint -> stripped.
+	createdExtra := sanitizeOpenAIFingerprintForAccount(nil, map[string]any{
+		service.OpenAIFingerprintExtraKey: "fp-10",
+		"privacy_mode":                    "training_off",
+	}, 0, used)
+	require.NotContains(t, createdExtra, service.OpenAIFingerprintExtraKey)
+	require.Equal(t, "training_off", createdExtra["privacy_mode"])
+
+	// Merging into account 10 with account 20's fingerprint -> restores account 10's own fingerprint.
+	mergedExtra := sanitizeOpenAIFingerprintForAccount(
+		map[string]any{service.OpenAIFingerprintExtraKey: "fp-10"},
+		map[string]any{service.OpenAIFingerprintExtraKey: "fp-20", "note": "x"},
+		10,
+		used,
+	)
+	require.Equal(t, "fp-10", mergedExtra[service.OpenAIFingerprintExtraKey])
+	require.Equal(t, "x", mergedExtra["note"])
+
+	// Updating account 10 with its own fingerprint -> preserved.
+	sameExtra := sanitizeOpenAIFingerprintForAccount(
+		map[string]any{service.OpenAIFingerprintExtraKey: "fp-10"},
+		map[string]any{service.OpenAIFingerprintExtraKey: "fp-10"},
+		10,
+		used,
+	)
+	require.Equal(t, "fp-10", sameExtra[service.OpenAIFingerprintExtraKey])
+}
