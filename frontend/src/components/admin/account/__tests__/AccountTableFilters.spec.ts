@@ -67,6 +67,7 @@ describe('AccountTableFilters', () => {
       { value: '', label: 'admin.accounts.allPlanTypes' },
       { value: '__unset__', label: 'admin.accounts.planTypeUnset' },
       { value: 'pro', label: 'Pro' },
+      { value: 'prolite', label: 'Pro Lite' },
       { value: 'plus', label: 'Plus' },
       { value: 'team', label: 'Team' },
       { value: 'ultra', label: 'Ultra' },

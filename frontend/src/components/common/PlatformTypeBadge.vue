@@ -107,6 +107,8 @@ const planLabel = computed(() => {
     case 'chatgptpro':
     case 'pro':
       return 'Pro'
+    case 'prolite':
+      return 'Pro Lite'
     case 'free':
       return 'Free'
     case 'abnormal':

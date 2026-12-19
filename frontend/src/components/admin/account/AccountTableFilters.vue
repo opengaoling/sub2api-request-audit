@@ -41,6 +41,7 @@ const planTypeOpts = computed(() => [
   { value: '', label: t('admin.accounts.allPlanTypes') },
   { value: '__unset__', label: t('admin.accounts.planTypeUnset') },
   { value: 'pro', label: 'Pro' },
+  { value: 'prolite', label: 'Pro Lite' },
   { value: 'plus', label: 'Plus' },
   { value: 'team', label: 'Team' },
   { value: 'ultra', label: 'Ultra' },
