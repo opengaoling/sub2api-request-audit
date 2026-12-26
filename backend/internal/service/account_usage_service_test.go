@@ -131,6 +131,103 @@ func TestAccountUsageService_PersistOpenAICodexProbeSnapshotOnlyUpdatesExtra(t *
 	}
 }
 
+type openAIQuotaQuerierStub struct {
+	calls int
+	usage *OpenAIQuotaUsage
+	err   error
+}
+
+func (s *openAIQuotaQuerierStub) QueryUsage(_ context.Context, _ int64) (*OpenAIQuotaUsage, error) {
+	s.calls++
+	return s.usage, s.err
+}
+
+func TestAccountUsageService_GetOpenAIUsage_ForceQueriesQuotaServiceDirectly(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now().UTC().Truncate(time.Second)
+	querier := &openAIQuotaQuerierStub{
+		usage: &OpenAIQuotaUsage{
+			FetchedAt: now.Unix(),
+			RateLimit: &OpenAIRateLimit{
+				Allowed: true,
+				PrimaryWindow: &OpenAIRateLimitWindow{
+					UsedPercent:        25,
+					LimitWindowSeconds: 18000,
+					ResetAfterSeconds:  3600,
+				},
+				SecondaryWindow: &OpenAIRateLimitWindow{
+					UsedPercent:        60,
+					LimitWindowSeconds: 604800,
+					ResetAfterSeconds:  86400,
+				},
+			},
+		},
+	}
+	svc := &AccountUsageService{
+		accountRepo:        &accountUsageCodexProbeRepo{},
+		cache:              NewUsageCache(),
+		openAIQuotaService: querier,
+	}
+	account := &Account{
+		ID:       99,
+		Platform: PlatformOpenAI,
+		Type:     AccountTypeOAuth,
+		Extra: map[string]any{
+			"codex_usage_updated_at": now.Add(-time.Minute).Format(time.RFC3339),
+			"codex_5h_used_percent":  100.0,
+			"codex_5h_reset_at":      now.Add(2 * time.Hour).Format(time.RFC3339),
+		},
+	}
+
+	// Non-forced load skips upstream query when snapshot is fresh.
+	usage, err := svc.getOpenAIUsage(context.Background(), account, false)
+	if err != nil {
+		t.Fatalf("getOpenAIUsage(force=false) error = %v", err)
+	}
+	if querier.calls != 0 {
+		t.Fatalf("expected 0 quota queries for fresh non-forced load, got %d", querier.calls)
+	}
+	if usage.FiveHour == nil || usage.FiveHour.Utilization != 100.0 {
+		t.Fatalf("expected cached 5h utilization 100, got %#v", usage.FiveHour)
+	}
+
+	// Forced load queries /wham/usage directly and returns fresh values.
+	usage, err = svc.getOpenAIUsage(context.Background(), account, true)
+	if err != nil {
+		t.Fatalf("getOpenAIUsage(force=true) error = %v", err)
+	}
+	if querier.calls != 1 {
+		t.Fatalf("expected 1 quota query for forced load, got %d", querier.calls)
+	}
+	if usage.FiveHour == nil || usage.FiveHour.Utilization != 25.0 {
+		t.Fatalf("expected fresh 5h utilization 25, got %#v", usage.FiveHour)
+	}
+	if usage.SevenDay == nil || usage.SevenDay.Utilization != 60.0 {
+		t.Fatalf("expected fresh 7d utilization 60, got %#v", usage.SevenDay)
+	}
+}
+
+func TestAccountUsageService_GetOpenAIUsage_ForceReturnsQuotaServiceError(t *testing.T) {
+	t.Parallel()
+
+	querier := &openAIQuotaQuerierStub{err: context.DeadlineExceeded}
+	svc := &AccountUsageService{
+		accountRepo:        &accountUsageCodexProbeRepo{},
+		cache:              NewUsageCache(),
+		openAIQuotaService: querier,
+	}
+	account := &Account{
+		ID:       100,
+		Platform: PlatformOpenAI,
+		Type:     AccountTypeOAuth,
+	}
+
+	if _, err := svc.getOpenAIUsage(context.Background(), account, true); err == nil {
+		t.Fatal("expected forced usage query to return upstream error instead of silently returning stale snapshot")
+	}
+}
+
 func TestAccountUsageService_GetOpenAIUsage_DoesNotPromoteCodexExtraToRateLimit(t *testing.T) {
 	t.Parallel()
 

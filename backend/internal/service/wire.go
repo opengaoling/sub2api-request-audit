@@ -102,6 +102,7 @@ func ProvideTokenRefreshService(
 	if accountUsageService != nil {
 		accountUsageService.SetProxyRepo(proxyRepo)
 		accountUsageService.SetRateLimitService(rateLimitService)
+		accountUsageService.SetOpenAIQuotaService(openAIQuotaService)
 		svc.SetAnthropicQuotaRefresher(accountUsageService)
 	}
 	svc.Start()

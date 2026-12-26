@@ -54,6 +54,7 @@ import {
 } from '@/api/admin/accounts'
 
 const props = defineProps<{ account: Account }>()
+const emit = defineEmits<{ updated: [] }>()
 const { t } = useI18n()
 const visible = computed(() => props.account.platform === 'openai' && props.account.type === 'oauth')
 const loading = ref(false)
@@ -82,6 +83,7 @@ const query = async () => {
   success.value = null
   try {
     data.value = await queryOpenAIQuota(props.account.id)
+    emit('updated')
   } catch (value) {
     error.value = errorMessage(value)
   } finally {

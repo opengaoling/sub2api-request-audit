@@ -135,7 +135,7 @@
           :show-now-when-idle="true"
           color="emerald"
         />
-        <OpenAIQuotaResetCell :account="account">
+        <OpenAIQuotaResetCell :account="account" @updated="refreshOpenAIUsageFromCache">
           <template #pre-actions>
             <button
               type="button"
@@ -161,6 +161,9 @@
             </button>
           </template>
         </OpenAIQuotaResetCell>
+        <div v-if="activeQueryError" class="text-[10px] text-red-600 dark:text-red-400" :title="activeQueryError">
+          {{ activeQueryError }}
+        </div>
       </div>
       <div v-else-if="loading" class="space-y-1.5">
         <div class="flex items-center gap-1">
@@ -176,7 +179,7 @@
       </div>
       <div v-else>
         <div class="text-xs text-gray-400">-</div>
-        <OpenAIQuotaResetCell :account="account" class="mt-1" />
+        <OpenAIQuotaResetCell :account="account" class="mt-1" @updated="refreshOpenAIUsageFromCache" />
       </div>
     </template>
 
@@ -546,6 +549,7 @@ onBeforeUnmount(() => { unmounted.value = true })
 
 const loading = ref(false)
 const activeQueryLoading = ref(false)
+const activeQueryError = ref<string | null>(null)
 const error = ref<string | null>(null)
 const usageInfo = ref<AccountUsageInfo | null>(null)
 const rootRef = ref<HTMLElement | null>(null)
@@ -1112,15 +1116,26 @@ const attachVisibilityObserver = () => {
 
 const loadActiveUsage = async () => {
   activeQueryLoading.value = true
+  activeQueryError.value = null
   try {
     const result = await adminAPI.accounts.getUsage(props.account.id, 'active', true)
     usageInfo.value = result
     _usageCache.set(props.account.id, { data: result, ts: Date.now() })
   } catch (e: any) {
+    const candidate = e as { message?: string; reason?: string; response?: { data?: { message?: string } } }
+    activeQueryError.value = candidate?.message || candidate?.reason || candidate?.response?.data?.message || t('common.error')
     console.error('Failed to load active usage:', e)
   } finally {
     activeQueryLoading.value = false
   }
+}
+
+const refreshOpenAIUsageFromCache = () => {
+  activeQueryError.value = null
+  _usageCache.delete(props.account.id)
+  loadUsage({ bypassCache: true }).catch((e) => {
+    console.error('Failed to reload OpenAI usage after quota update:', e)
+  })
 }
 
 // ===== API Key quota progress bars =====
@@ -1245,6 +1260,7 @@ watch(openAIUsageRefreshKey, (nextKey, prevKey) => {
   if (!prevKey || nextKey === prevKey) return
   if (props.account.platform !== 'openai' || props.account.type !== 'oauth') return
 
+  activeQueryError.value = null
   requestAutoLoad()
 })
 

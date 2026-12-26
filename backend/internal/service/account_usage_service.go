@@ -279,9 +279,25 @@ type AccountUsageService struct {
 	tlsFPProfileService     *TLSFingerprintProfileService
 	proxyRepo               ProxyRepository
 	rateLimitService        *RateLimitService
+	openAIQuotaService      OpenAIQuotaQuerier
+}
+
+// OpenAIQuotaQuerier fetches live OpenAI OAuth usage directly from the
+// ChatGPT /wham/usage endpoint instead of probing with a chat completion request.
+type OpenAIQuotaQuerier interface {
+	QueryUsage(context.Context, int64) (*OpenAIQuotaUsage, error)
 }
 
 const anthropicQuotaRefreshInterval = time.Hour
+
+// SetOpenAIQuotaService injects OpenAIQuotaService so OpenAI OAuth usage queries
+// read directly from /wham/usage rather than sending a legacy model probe.
+func (s *AccountUsageService) SetOpenAIQuotaService(openAIQuotaService OpenAIQuotaQuerier) {
+	if s == nil {
+		return
+	}
+	s.openAIQuotaService = openAIQuotaService
+}
 
 // SetProxyRepo injects ProxyRepository so usage/quota fetches fail closed
 // instead of falling back to a direct connection when account.Proxy is missing.
@@ -599,7 +615,33 @@ func (s *AccountUsageService) getOpenAIUsage(ctx context.Context, account *Accou
 		usage.SevenDay = progress
 	}
 
-	if (force || shouldRefreshOpenAICodexSnapshot(account, usage, now)) && s.shouldProbeOpenAICodexSnapshot(account.ID, now, force) {
+	if s.openAIQuotaService != nil {
+		shouldQuery := force || (isOpenAIQuotaSnapshotStale(account, now) && s.shouldProbeOpenAICodexSnapshot(account.ID, now, false))
+		if shouldQuery {
+			quotaUsage, err := s.openAIQuotaService.QueryUsage(ctx, account.ID)
+			if err != nil {
+				if force {
+					return nil, err
+				}
+				slog.Warn("openai_usage_query_failed", "account_id", account.ID, "error", err)
+			} else if quotaUsage != nil {
+				if updates := buildOpenAIQuotaUsageExtraUpdates(quotaUsage); len(updates) > 0 {
+					mergeAccountExtra(account, updates)
+					if progress := buildCodexUsageProgressFromExtra(account.Extra, "5h", now); progress != nil {
+						usage.FiveHour = progress
+					}
+					if progress := buildCodexUsageProgressFromExtra(account.Extra, "7d", now); progress != nil {
+						usage.SevenDay = progress
+					}
+				}
+				if quotaUsage.RateLimit != nil && s.rateLimitService != nil && account.IsRateLimited() && openAIQuotaUsageRecovered(quotaUsage) {
+					if clearErr := s.rateLimitService.ClearRateLimit(ctx, account.ID); clearErr != nil {
+						slog.Warn("openai_usage_clear_rate_limit_failed", "account_id", account.ID, "error", clearErr)
+					}
+				}
+			}
+		}
+	} else if (force || shouldRefreshOpenAICodexSnapshot(account, usage, now)) && s.shouldProbeOpenAICodexSnapshot(account.ID, now, force) {
 		if updates, err := s.probeOpenAICodexSnapshot(ctx, account); err == nil && len(updates) > 0 {
 			mergeAccountExtra(account, updates)
 			if usage.UpdatedAt == nil {
@@ -611,6 +653,8 @@ func (s *AccountUsageService) getOpenAIUsage(ctx context.Context, account *Accou
 			if progress := buildCodexUsageProgressFromExtra(account.Extra, "7d", now); progress != nil {
 				usage.SevenDay = progress
 			}
+		} else if err != nil && force {
+			return nil, err
 		}
 	}
 
