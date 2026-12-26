@@ -262,7 +262,7 @@ func disableQuotaRefreshDelaysForTest(t *testing.T) {
 	})
 }
 
-func TestTokenRefreshService_RefreshesOnlyRateLimitedOAuthQuotaSnapshots(t *testing.T) {
+func TestTokenRefreshService_RefreshesAllStaleOpenAIAndRateLimitedAnthropicQuotaSnapshots(t *testing.T) {
 	disableQuotaRefreshDelaysForTest(t)
 	future := time.Now().Add(time.Hour)
 	fresh := time.Now().Add(-10 * time.Minute).Format(time.RFC3339)
@@ -284,9 +284,9 @@ func TestTokenRefreshService_RefreshesOnlyRateLimitedOAuthQuotaSnapshots(t *test
 		anthropicQuotaRefresher: anthropicQuota,
 	}
 
-	svc.refreshRateLimitedQuotaSnapshots(context.Background())
+	svc.refreshQuotaSnapshots(context.Background())
 
-	require.Equal(t, []int64{1}, openaiQuota.accountIDs)
+	require.ElementsMatch(t, []int64{1, 2}, openaiQuota.accountIDs)
 	require.Equal(t, []int64{5}, anthropicQuota.accountIDs)
 	require.Equal(t, 2, repo.listByPlatformCalls)
 }
@@ -304,18 +304,73 @@ func TestTokenRefreshService_ThrottlesAndBacksOffQuotaRefreshes(t *testing.T) {
 	}
 	svc := &TokenRefreshService{accountRepo: repo, openAIQuotaRefresher: quota}
 
-	svc.refreshRateLimitedQuotaSnapshots(context.Background())
-	svc.refreshRateLimitedQuotaSnapshots(context.Background())
+	svc.refreshQuotaSnapshots(context.Background())
+	svc.refreshQuotaSnapshots(context.Background())
 
-	require.Equal(t, 1, repo.listByPlatformCalls)
 	require.Len(t, quota.accountIDs, 1)
 
-	// After the hourly cycle resets, the 429-backed-off account must still be skipped.
-	svc.lastQuotaRefresh = time.Now().Add(-openaiQuotaRefreshInterval)
-	svc.refreshRateLimitedQuotaSnapshots(context.Background())
-	require.Equal(t, 2, repo.listByPlatformCalls)
+	// After the 5-hour fallback cycle resets, the 429-backed-off account must still be skipped.
+	svc.lastOpenAIQuotaFallbackRefresh = time.Now().Add(-openaiQuotaRefreshInterval)
+	svc.refreshQuotaSnapshots(context.Background())
 	require.Len(t, quota.accountIDs, 1)
 	require.Zero(t, repo.setErrorCalls)
+}
+
+func TestTokenRefreshService_RefreshesOpenAIOnResetDueBetweenFallbackCycles(t *testing.T) {
+	disableQuotaRefreshDelaysForTest(t)
+	now := time.Now()
+	repo := &tokenRefreshCandidateRepo{accounts: []Account{
+		{
+			ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive,
+			Credentials: map[string]any{"chatgpt_account_id": "org-1"},
+			Extra: map[string]any{
+				"codex_usage_updated_at": now.Add(-30 * time.Minute).Format(time.RFC3339),
+				"codex_5h_reset_at":      now.Add(-5 * time.Minute).Format(time.RFC3339),
+			},
+		},
+		{
+			ID: 2, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive,
+			Credentials: map[string]any{"chatgpt_account_id": "org-2"},
+			Extra: map[string]any{
+				"codex_usage_updated_at": now.Add(-30 * time.Minute).Format(time.RFC3339),
+				"codex_5h_reset_at":      now.Add(4 * time.Hour).Format(time.RFC3339),
+			},
+		},
+		{
+			ID: 3, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive,
+			Credentials: map[string]any{"chatgpt_account_id": "org-3"},
+			Extra: map[string]any{
+				"codex_usage_updated_at": now.Add(-5 * time.Minute).Format(time.RFC3339),
+				"codex_5h_reset_at":      now.Add(-10 * time.Minute).Format(time.RFC3339),
+			},
+		},
+		{
+			ID: 4, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive,
+			Credentials: map[string]any{"chatgpt_account_id": "org-4"},
+		},
+		{
+			ID: 5, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive,
+			Credentials: map[string]any{"chatgpt_account_id": "org-5"},
+			Extra: map[string]any{
+				"codex_usage_updated_at": now.Add(-6 * time.Hour).Format(time.RFC3339),
+				"codex_5h_reset_at":      now.Add(time.Hour).Format(time.RFC3339),
+			},
+		},
+	}}
+	openaiQuota := &tokenRefreshOpenAIQuotaStub{}
+	svc := &TokenRefreshService{
+		accountRepo:                    repo,
+		openAIQuotaRefresher:           openaiQuota,
+		lastOpenAIQuotaFallbackRefresh: now,
+	}
+
+	svc.refreshQuotaSnapshots(context.Background())
+	require.Equal(t, []int64{1}, openaiQuota.accountIDs)
+
+	openaiQuota.accountIDs = nil
+	svc.lastOpenAIQuotaFallbackRefresh = now.Add(-openaiQuotaRefreshInterval)
+	svc.refreshQuotaSnapshots(context.Background())
+	require.ElementsMatch(t, []int64{1, 4, 5}, openaiQuota.accountIDs)
 }
 
 func TestTokenRefreshService_MarksAccountErrorOnQuotaRefresh401(t *testing.T) {
@@ -341,7 +396,7 @@ func TestTokenRefreshService_MarksAccountErrorOnQuotaRefresh401(t *testing.T) {
 		anthropicQuotaRefresher: anthropicQuota,
 	}
 
-	svc.refreshRateLimitedQuotaSnapshots(context.Background())
+	svc.refreshQuotaSnapshots(context.Background())
 
 	require.Equal(t, 2, repo.setErrorCalls)
 }

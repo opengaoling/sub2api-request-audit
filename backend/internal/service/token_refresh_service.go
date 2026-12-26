@@ -29,6 +29,7 @@ var (
 	quotaRefreshPerProxyCooldown = 15 * time.Second
 	quotaRefreshBackoff429       = 2 * time.Hour
 	quotaRefreshBackoffAuth      = 6 * time.Hour
+	quotaRefreshBackoffTransient = 30 * time.Minute
 )
 
 // TokenRefreshService OAuth token自动刷新服务
@@ -47,9 +48,10 @@ type TokenRefreshService struct {
 	openAIQuotaRefresher    OpenAIQuotaSnapshotRefresher
 	anthropicQuotaRefresher AnthropicQuotaSnapshotRefresher
 
-	quotaRefreshMu           sync.Mutex
-	lastQuotaRefresh         time.Time
-	quotaRefreshBackoffUntil map[int64]time.Time
+	quotaRefreshMu                 sync.Mutex
+	lastQuotaRefresh               time.Time
+	lastOpenAIQuotaFallbackRefresh time.Time
+	quotaRefreshBackoffUntil       map[int64]time.Time
 
 	// OpenAI privacy: 刷新成功后检查并设置 training opt-out
 	privacyClientFactory PrivacyClientFactory
@@ -166,8 +168,12 @@ func (s *TokenRefreshService) Start() {
 
 	// Avoid blasting upstream rate-limited quota endpoints on every process restart.
 	s.quotaRefreshMu.Lock()
+	now := time.Now()
 	if s.lastQuotaRefresh.IsZero() {
-		s.lastQuotaRefresh = time.Now()
+		s.lastQuotaRefresh = now
+	}
+	if s.lastOpenAIQuotaFallbackRefresh.IsZero() {
+		s.lastOpenAIQuotaFallbackRefresh = now
 	}
 	s.quotaRefreshMu.Unlock()
 
@@ -283,7 +289,7 @@ func (s *TokenRefreshService) processRefresh() {
 		}
 	}
 
-	s.refreshRateLimitedQuotaSnapshots(ctx)
+	s.refreshQuotaSnapshots(ctx)
 
 	// 无刷新活动时降级为 Debug，有实际刷新活动时保持 Info
 	if needsRefresh == 0 && failed == 0 {
@@ -302,17 +308,20 @@ func (s *TokenRefreshService) processRefresh() {
 	}
 }
 
-func (s *TokenRefreshService) refreshRateLimitedQuotaSnapshots(ctx context.Context) {
+func (s *TokenRefreshService) refreshQuotaSnapshots(ctx context.Context) {
 	if s == nil || s.accountRepo == nil || (s.openAIQuotaRefresher == nil && s.anthropicQuotaRefresher == nil) {
 		return
 	}
 	now := time.Now()
 	s.quotaRefreshMu.Lock()
-	if !s.lastQuotaRefresh.IsZero() && now.Sub(s.lastQuotaRefresh) < openaiQuotaRefreshInterval {
-		s.quotaRefreshMu.Unlock()
-		return
+	runOpenAIFallback := s.lastOpenAIQuotaFallbackRefresh.IsZero() || now.Sub(s.lastOpenAIQuotaFallbackRefresh) >= openaiQuotaRefreshInterval
+	runAnthropicCycle := s.lastQuotaRefresh.IsZero() || now.Sub(s.lastQuotaRefresh) >= anthropicQuotaRefreshInterval
+	if runOpenAIFallback {
+		s.lastOpenAIQuotaFallbackRefresh = now
 	}
-	s.lastQuotaRefresh = now
+	if runAnthropicCycle {
+		s.lastQuotaRefresh = now
+	}
 	s.quotaRefreshMu.Unlock()
 
 	type quotaRefreshCandidate struct {
@@ -346,18 +355,21 @@ func (s *TokenRefreshService) refreshRateLimitedQuotaSnapshots(ctx context.Conte
 
 	if s.openAIQuotaRefresher != nil {
 		collectCandidates(PlatformOpenAI, s.openAIQuotaRefresher.RefreshStaleUsage, func(a *Account) bool {
-			if !a.IsOpenAIOAuth() || !a.IsRateLimited() {
+			if !a.IsOpenAIOAuth() {
 				return false
 			}
 			if strings.TrimSpace(a.GetCredential("chatgpt_account_id")) == "" &&
 				strings.TrimSpace(a.GetCredential("organization_id")) == "" {
 				return false
 			}
-			return isOpenAIQuotaSnapshotStale(a, now)
+			if runOpenAIFallback {
+				return isOpenAIQuotaSnapshotStale(a, now)
+			}
+			return isOpenAIQuotaResetDueForAccount(a, now)
 		})
 	}
 
-	if s.anthropicQuotaRefresher != nil {
+	if s.anthropicQuotaRefresher != nil && runAnthropicCycle {
 		collectCandidates(PlatformAnthropic, s.anthropicQuotaRefresher.RefreshStaleUsage, func(a *Account) bool {
 			if a.Platform != PlatformAnthropic || a.Type != AccountTypeOAuth || a.IsSyntheticUITest() || !a.IsRateLimited() {
 				return false
@@ -439,7 +451,11 @@ func (s *TokenRefreshService) handleQuotaRefreshFailure(ctx context.Context, acc
 			backoff = quotaRefreshBackoff429
 		case http.StatusForbidden:
 			backoff = quotaRefreshBackoffAuth
+		default:
+			backoff = quotaRefreshBackoffTransient
 		}
+	} else {
+		backoff = quotaRefreshBackoffTransient
 	}
 	if backoff <= 0 {
 		return

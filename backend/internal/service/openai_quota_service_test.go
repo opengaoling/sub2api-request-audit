@@ -64,6 +64,43 @@ func TestIsOpenAIQuotaSnapshotStale(t *testing.T) {
 	if isOpenAIQuotaSnapshotStale(account, now) {
 		t.Fatal("expected fresh OpenAI quota snapshot")
 	}
+
+	// 5h window reset passed after the last snapshot -> immediately stale.
+	resetDue5h := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, Extra: map[string]any{
+		"codex_usage_updated_at": now.Add(-30 * time.Minute).Format(time.RFC3339),
+		"codex_5h_reset_at":      now.Add(-5 * time.Minute).Format(time.RFC3339),
+	}}
+	require.True(t, isOpenAIQuotaSnapshotStale(resetDue5h, now))
+	require.True(t, isOpenAIQuotaResetDueForAccount(resetDue5h, now))
+
+	// Already refreshed after reset -> not stale and not reset-due.
+	refreshedAfterReset := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, Extra: map[string]any{
+		"codex_usage_updated_at": now.Add(-5 * time.Minute).Format(time.RFC3339),
+		"codex_5h_reset_at":      now.Add(-10 * time.Minute).Format(time.RFC3339),
+	}}
+	require.False(t, isOpenAIQuotaSnapshotStale(refreshedAfterReset, now))
+	require.False(t, isOpenAIQuotaResetDueForAccount(refreshedAfterReset, now))
+
+	// 7d window reset passed after the last snapshot -> immediately stale.
+	resetDue7d := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, Extra: map[string]any{
+		"codex_usage_updated_at": now.Add(-30 * time.Minute).Format(time.RFC3339),
+		"codex_7d_reset_at":      now.Add(-time.Minute).Format(time.RFC3339),
+	}}
+	require.True(t, isOpenAIQuotaSnapshotStale(resetDue7d, now))
+	require.True(t, isOpenAIQuotaResetDueForAccount(resetDue7d, now))
+
+	// Fallback to reset_after_seconds relative to codex_usage_updated_at.
+	resetAfterDue := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, Extra: map[string]any{
+		"codex_usage_updated_at":       now.Add(-30 * time.Minute).Format(time.RFC3339),
+		"codex_5h_reset_after_seconds": 600,
+	}}
+	require.True(t, isOpenAIQuotaSnapshotStale(resetAfterDue, now))
+
+	resetAfterFuture := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, Extra: map[string]any{
+		"codex_usage_updated_at":       now.Add(-5 * time.Minute).Format(time.RFC3339),
+		"codex_5h_reset_after_seconds": 600,
+	}}
+	require.False(t, isOpenAIQuotaSnapshotStale(resetAfterFuture, now))
 }
 
 func TestOpenAIQuotaUsageRecoveredRequiresHealthyQuotaWindows(t *testing.T) {
@@ -148,9 +185,9 @@ func TestOpenAIQuotaService_KeepsUnrecoveredRateLimit(t *testing.T) {
 	require.Empty(t, repo.clearRateLimitIDs)
 }
 
-func TestOpenAIQuotaRefreshIntervalIsOneHour(t *testing.T) {
-	if openaiQuotaRefreshInterval != time.Hour {
-		t.Fatalf("openaiQuotaRefreshInterval = %v, want %v", openaiQuotaRefreshInterval, time.Hour)
+func TestOpenAIQuotaRefreshIntervalIsFiveHours(t *testing.T) {
+	if openaiQuotaRefreshInterval != 5*time.Hour {
+		t.Fatalf("openaiQuotaRefreshInterval = %v, want %v", openaiQuotaRefreshInterval, 5*time.Hour)
 	}
 }
 
@@ -182,15 +219,26 @@ func TestResolveRequiredProxyURL_FailsClosedWhenProxyUnavailable(t *testing.T) {
 	require.Empty(t, directURL)
 }
 
-func TestOpenAIQuotaService_RefreshStaleUsageSkipsNonRateLimited(t *testing.T) {
+func TestOpenAIQuotaService_RefreshStaleUsageIncludesNonRateLimited(t *testing.T) {
 	svc := &OpenAIQuotaService{}
-	account := &Account{
+	staleAccount := &Account{
 		ID:          10,
 		Platform:    PlatformOpenAI,
 		Type:        AccountTypeOAuth,
 		Credentials: map[string]any{"chatgpt_account_id": "org-1"},
 	}
-	require.NoError(t, svc.RefreshStaleUsage(context.Background(), account))
+	err := svc.RefreshStaleUsage(context.Background(), staleAccount)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "OPENAI_QUOTA_NOT_CONFIGURED")
+
+	freshAccount := &Account{
+		ID:          11,
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
+		Credentials: map[string]any{"chatgpt_account_id": "org-2"},
+		Extra:       map[string]any{"codex_usage_updated_at": time.Now().Add(-time.Minute).Format(time.RFC3339)},
+	}
+	require.NoError(t, svc.RefreshStaleUsage(context.Background(), freshAccount))
 }
 
 func TestAnthropicQuotaSnapshotStaleAndRecovered(t *testing.T) {

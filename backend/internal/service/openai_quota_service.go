@@ -17,7 +17,7 @@ const (
 	chatGPTUsageURL            = "https://chatgpt.com/backend-api/wham/usage"
 	chatGPTRateLimitResetURL   = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume"
 	openaiQuotaUpstreamTimeout = 20 * time.Second
-	openaiQuotaRefreshInterval = time.Hour
+	openaiQuotaRefreshInterval = 5 * time.Hour
 	openaiQuotaCodexOriginator = "Codex Desktop"
 	openaiQuotaLanguageTag     = "zh-CN"
 	openaiQuotaSecFetchSite    = "none"
@@ -140,7 +140,7 @@ func (s *OpenAIQuotaService) QueryUsage(ctx context.Context, accountID int64) (*
 }
 
 func (s *OpenAIQuotaService) RefreshStaleUsage(ctx context.Context, account *Account) error {
-	if s == nil || account == nil || !account.IsOpenAIOAuth() || !account.IsRateLimited() {
+	if s == nil || account == nil || !account.IsOpenAIOAuth() {
 		return nil
 	}
 	if strings.TrimSpace(account.GetCredential("chatgpt_account_id")) == "" &&
@@ -212,7 +212,67 @@ func isOpenAIQuotaSnapshotStale(account *Account, now time.Time) bool {
 	if err != nil {
 		return true
 	}
-	return now.Sub(updatedAt) >= openaiQuotaRefreshInterval
+	if now.Sub(updatedAt) >= openaiQuotaRefreshInterval {
+		return true
+	}
+	return isOpenAIQuotaResetDue(account, updatedAt, now)
+}
+
+func isOpenAIQuotaResetDueForAccount(account *Account, now time.Time) bool {
+	if account == nil || !account.IsOpenAIOAuth() || len(account.Extra) == 0 {
+		return false
+	}
+	raw, ok := account.Extra["codex_usage_updated_at"]
+	if !ok {
+		return false
+	}
+	updatedAt, err := parseTime(fmt.Sprint(raw))
+	if err != nil {
+		return false
+	}
+	return isOpenAIQuotaResetDue(account, updatedAt, now)
+}
+
+func isOpenAIQuotaResetDue(account *Account, updatedAt, now time.Time) bool {
+	if account == nil || !account.IsOpenAIOAuth() || len(account.Extra) == 0 || updatedAt.IsZero() {
+		return false
+	}
+	for _, window := range []string{"5h", "7d"} {
+		resetAt, ok := openAIQuotaResetAt(account.Extra, window, updatedAt)
+		if !ok {
+			continue
+		}
+		if !now.Before(resetAt) && updatedAt.Before(resetAt) {
+			return true
+		}
+	}
+	return false
+}
+
+func openAIQuotaResetAt(extra map[string]any, window string, updatedAt time.Time) (time.Time, bool) {
+	if len(extra) == 0 {
+		return time.Time{}, false
+	}
+	var resetAtKey, resetAfterKey string
+	switch window {
+	case "5h":
+		resetAtKey = "codex_5h_reset_at"
+		resetAfterKey = "codex_5h_reset_after_seconds"
+	case "7d":
+		resetAtKey = "codex_7d_reset_at"
+		resetAfterKey = "codex_7d_reset_after_seconds"
+	default:
+		return time.Time{}, false
+	}
+	if raw, ok := extra[resetAtKey]; ok {
+		if t, err := parseTime(fmt.Sprint(raw)); err == nil {
+			return t, true
+		}
+	}
+	if resetAfter := parseExtraInt(extra[resetAfterKey]); resetAfter > 0 && !updatedAt.IsZero() {
+		return updatedAt.Add(time.Duration(resetAfter) * time.Second), true
+	}
+	return time.Time{}, false
 }
 
 func (s *OpenAIQuotaService) persistUsageSnapshot(ctx context.Context, accountID int64, usage *OpenAIQuotaUsage) {
