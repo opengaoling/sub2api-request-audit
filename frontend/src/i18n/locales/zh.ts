@@ -5936,6 +5936,11 @@ export default {
         trustForwardedIpHint:
           '默认关闭。仅在源站只允许 Cloudflare 或 Nginx 反代访问时开启；开启后 API Key IP 白/黑名单会使用 CF-Connecting-IP、X-Real-IP 或 X-Forwarded-For，与使用记录中的请求 IP 保持一致。'
       },
+      requestIpLogging: {
+        enable: '记录客户端请求 IP 到数据库',
+        enableHint:
+          '默认关闭。关闭后不再将客户端请求 IP 写入使用记录（usage_logs）和运维错误日志（ops_error_logs）；不影响 API Key IP 白/黑名单、Turnstile 验证或支付订单。'
+      },
       linuxdo: {
         title: 'LinuxDo Connect 登录',
         description: '配置 LinuxDo Connect OAuth，用于 Sub2API 用户登录',

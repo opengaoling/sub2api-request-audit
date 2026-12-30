@@ -39,6 +39,7 @@ type SystemSettings struct {
 	TurnstileSecretKey           string
 	TurnstileSecretKeyConfigured bool
 	APIKeyACLTrustForwardedIP    bool
+	RecordRequestIP              bool
 
 	// LinuxDo Connect OAuth 登录
 	LinuxDoConnectEnabled                bool

@@ -20,6 +20,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/ent/schema/mixins"
 	dbuser "github.com/Wei-Shaw/sub2api/ent/user"
 	dbusersub "github.com/Wei-Shaw/sub2api/ent/usersubscription"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
@@ -1326,7 +1327,10 @@ func prepareUsageLogInsert(log *service.UsageLog) usageLogInsertPrepared {
 	duration := nullInt(log.DurationMs)
 	firstToken := nullInt(log.FirstTokenMs)
 	userAgent := nullString(log.UserAgent)
-	ipAddress := nullString(log.IPAddress)
+	var ipAddress sql.NullString
+	if ip.ShouldRecordRequestIP() {
+		ipAddress = nullString(log.IPAddress)
+	}
 	imageSize := nullString(log.ImageSize)
 	imageInputSize := nullString(log.ImageInputSize)
 	imageOutputSize := nullString(log.ImageOutputSize)

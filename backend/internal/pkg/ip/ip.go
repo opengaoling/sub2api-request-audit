@@ -4,9 +4,23 @@ package ip
 import (
 	"net"
 	"strings"
+	"sync/atomic"
 
 	"github.com/gin-gonic/gin"
 )
+
+var recordRequestIP atomic.Bool
+
+// SetRecordRequestIP sets whether client request IPs should be persisted to the database.
+func SetRecordRequestIP(enabled bool) {
+	recordRequestIP.Store(enabled)
+}
+
+// ShouldRecordRequestIP reports whether client request IPs should be persisted to the database.
+// Defaults to false so client IPs are not stored unless explicitly enabled.
+func ShouldRecordRequestIP() bool {
+	return recordRequestIP.Load()
+}
 
 // GetClientIP 从 Gin Context 中提取客户端真实 IP 地址。
 // 按以下优先级检查 Header：

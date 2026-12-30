@@ -5776,6 +5776,11 @@ export default {
         trustForwardedIpHint:
           'Disabled by default. Enable only when the origin is reachable only through Cloudflare or Nginx reverse proxy. When enabled, API Key IP allowlists and denylists use CF-Connecting-IP, X-Real-IP, or X-Forwarded-For, matching the request IP shown in usage records.'
       },
+      requestIpLogging: {
+        enable: 'Record client request IP in database',
+        enableHint:
+          'Disabled by default. When disabled, client request IPs are not written to usage logs or Ops error logs (does not affect API Key IP allowlists/denylists, Turnstile, or payment orders).'
+      },
       linuxdo: {
         title: 'LinuxDo Connect Login',
         description: 'Configure LinuxDo Connect OAuth for Sub2API end-user login',

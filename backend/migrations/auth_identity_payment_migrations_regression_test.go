@@ -245,3 +245,15 @@ func TestMigration195UsesSuffixedOpenAIOAuthModelIDs(t *testing.T) {
 	require.NotContains(t, sql, `"gpt-5.6":`)
 	require.Contains(t, sql, `'gpt-6.3', 'gpt-6.2', 'gpt-6.1', 'gpt-6', 'gpt-5.6'`)
 }
+
+func TestMigration196ClearsRecordedRequestIPs(t *testing.T) {
+	content, err := FS.ReadFile("196_clear_recorded_request_ips.sql")
+	require.NoError(t, err)
+
+	sql := string(content)
+	require.Contains(t, sql, "VALUES ('record_request_ip', 'false', NOW())")
+	require.Contains(t, sql, "ON CONFLICT (key) DO NOTHING")
+	require.Contains(t, sql, "WHERE key = 'record_request_ip' AND value = 'true'")
+	require.Contains(t, sql, "UPDATE usage_logs SET ip_address = NULL WHERE ip_address IS NOT NULL;")
+	require.Contains(t, sql, "UPDATE ops_error_logs SET client_ip = NULL WHERE client_ip IS NOT NULL;")
+}

@@ -117,3 +117,14 @@ func TestCheckIPRestrictionWithCompiledRules_InvalidWhitelistStillDenies(t *test
 	require.False(t, allowed)
 	require.Equal(t, "access denied", reason)
 }
+
+func TestRecordRequestIPToggle(t *testing.T) {
+	prev := ShouldRecordRequestIP()
+	t.Cleanup(func() { SetRecordRequestIP(prev) })
+
+	SetRecordRequestIP(false)
+	require.False(t, ShouldRecordRequestIP())
+
+	SetRecordRequestIP(true)
+	require.True(t, ShouldRecordRequestIP())
+}

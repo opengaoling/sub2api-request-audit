@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/lib/pq"
 )
@@ -132,6 +133,10 @@ func (r *opsRepository) BatchInsertErrorLogs(ctx context.Context, inputs []*serv
 }
 
 func opsInsertErrorLogArgs(input *service.OpsInsertErrorLogInput) []any {
+	var clientIP any = sql.NullString{}
+	if ip.ShouldRecordRequestIP() {
+		clientIP = opsNullString(input.ClientIP)
+	}
 	return []any{
 		opsNullString(input.RequestID),
 		opsNullString(input.ClientRequestID),
@@ -139,7 +144,7 @@ func opsInsertErrorLogArgs(input *service.OpsInsertErrorLogInput) []any {
 		opsNullInt64(input.APIKeyID),
 		opsNullInt64(input.AccountID),
 		opsNullInt64(input.GroupID),
-		opsNullString(input.ClientIP),
+		clientIP,
 		opsNullString(input.Platform),
 		opsNullString(input.Model),
 		opsNullString(input.RequestPath),
